@@ -5,7 +5,7 @@ description: Parse a JSON array as it streams and pull each element the moment i
 
 import { Aside } from '@astrojs/starlight/components';
 
-[`parse_partial`](../parse-partial/) parses one buffer. `StreamParser` drives it incrementally: feed chunks as they arrive, read the best value so far, and pull **committed** top-level items — array elements, object `(key, value)` members, or a final scalar — the moment each one settles.
+[`parse_partial`](../parse-partial/) parses one buffer. `StreamParser` does the same job incrementally, in the Rust core: feed chunks as they arrive, read the best value so far, and pull **committed** top-level items — array elements, object `(key, value)` members, or a final scalar — the moment each one settles. Each chunk costs time proportional to its own size, not to everything received so far, so a long stream is linear: a 700 KB array fed 8 bytes at a time takes well under a second.
 
 ```python
 from beacon import stream_json
@@ -20,6 +20,8 @@ An item is committed only once no further input can change it — its following 
 ## Chunk-boundary invariance
 
 The key guarantee: **the same bytes, split into chunks any way, yield the same committed items and the same final value.** Where the network happens to break the stream never changes the result. It is fuzz-tested over arbitrary JSON and arbitrary splits.
+
+There is one exception: an object with a **duplicate key** (`{"a": 1, "b": 2, "a": 3}`). A member commits with the value it had when the next member began, so where the stream splits decides whether `a` commits as `1` or `3`. The final `value` is the same either way (the last value wins, as in `parse_partial`).
 
 ```python
 stream = '[1, 23, 45]'
@@ -42,7 +44,9 @@ u.committed                                # (('total', 3), ('items', [1, 2, 3])
 parser.close()                             # flush a trailing scalar / truncated tail
 ```
 
-Each `feed` (and `close`) returns a `StreamUpdate(value, complete, consumed, committed)`. Call `close()` when the stream ends: a bare scalar has no closing delimiter, so it settles only then.
+Each `feed` (and `close`) returns a `StreamUpdate(value, complete, consumed, committed)`: `complete` and `consumed` are exactly what `parse_partial` reports for the whole buffer at that point. Call `close()` when the stream ends: a bare scalar has no closing delimiter, so it settles only then.
+
+`update.value` is computed when you first read it (it is `parse_partial` of the buffer as of that update, even if you read it later). Streaming only the `committed` items never pays for it; reading `.value` on *every* update re-parses the whole buffer each time, so for a long stream render from `committed` instead.
 
 Async — feed a provider's async token stream directly:
 
@@ -64,7 +68,9 @@ from beacon import stream_redact
 # 'my email is [REDACTED:email] now'   — the split address is never leaked
 ```
 
-The guarantee is exact: **the concatenation of everything emitted equals `redact` of the whole text**, for any chunking. It takes the same options as [`redact`](../redact/) (`policy`, `replacement`, custom `patterns`/`terms`), plus `max_secret_len` (default 1024) — the longest secret it can hold across a boundary; a longer one (a large PEM block) is reliably redacted only once fully buffered or at `close()`.
+The guarantee is exact: **the concatenation of everything emitted equals `redact` of the whole text**, for any chunking, as long as no match is longer than `max_secret_len` characters (default 1024). A longer one (a large PEM block) is reliably redacted only if it arrives within one step, or at `close()`. It takes the same options as [`redact`](../redact/) (`policy`, `replacement`, custom `patterns`/`terms`), validated when the redactor is created.
+
+Text is released in steps of about `max_secret_len` characters, always keeping the last `max_secret_len` characters back (so a short stream is released at `close()`). A smaller `max_secret_len` releases text sooner. Each detector resumes its scan where it left off, so redacting a stream costs about the same as redacting the whole text once.
 
 ## Streaming tool calls
 
@@ -77,7 +83,46 @@ for call in stream_tool_calls(response_chunks):
     dispatch(call["name"], call["arguments"])     # each call, in order, once complete
 ```
 
-The yielded calls equal `parse_tool_calls` of the whole text, in order, for any chunking — for a stream in a single format, as a real model emits (`parse_tool_calls` detects one format per text). While the buffer ends in an incomplete call nothing is emitted; the call is released once it finishes. Pass `include_format=True` to tag each with the format it matched.
+The yielded calls equal `parse_tool_calls` of the whole text, in order, for any chunking — for a stream in a single format, as a real model emits (`parse_tool_calls` detects one format per text). The buffer is re-read only when a chunk contains a character that can close a call (`)`, `}`, `]` or `>`), and always at `close()`. While the buffer ends in an incomplete call nothing is emitted; the call is released once it finishes. Pass `include_format=True` to tag each with the format it matched.
+
+## From JavaScript
+
+The npm package has the same three engines with the same results, byte for byte. Each `feed` takes a string or UTF-8 bytes (a `Uint8Array`, such as a chunk of `fetch().body`). A chunk may end inside a character or a surrogate pair, and the rest is held for the next chunk. The `stream*` helpers are async generators over any iterable or async iterable, including a `ReadableStream`:
+
+```js
+import { init, streamJson, streamRedact, streamToolCalls, StreamParser } from 'llm-beacon';
+
+await init();
+
+const res = await fetch(url);
+for await (const item of streamJson(res.body)) handle(item);   // object members arrive as [key, value]
+
+for await (const piece of streamRedact(chunks, { policy: 'strict', maxSecretLen: 256 })) out.write(piece);
+
+for await (const call of streamToolCalls(chunks)) dispatch(call.name, call.arguments);
+
+const parser = new StreamParser();
+const u = parser.feed('{"total": 3, "items": [1');
+u.committed;   // []
+u.value;       // { total: 3, items: [1] } (computed when first read)
+```
+
+Feeding a closed stream throws a `BeaconError` with `code: 'stream.closed'`. `StreamRedactor` takes `policy`, `replacement` and `maxSecretLen` (custom patterns and terms are Python-only for now).
+
+## From C
+
+`beacon-ffi` exposes each engine as an opaque handle with `*_new`, `*_feed`, `*_close` and `*_free` (see `beacon.h`). Results are canonical JSON text, freed with `beacon_string_free`. A chunk may end in the middle of a UTF-8 character.
+
+```c
+BeaconJsonStream *s = beacon_json_stream_new();
+char *u = beacon_json_stream_feed(s, "[1, {\"a\": \"x");
+/* {"complete": false, "consumed": 12, "committed": [1], "buffered": 12} */
+char *v = beacon_json_stream_value_at(s, 12);   /* [1, {"a": "x"}] */
+beacon_string_free(u); beacon_string_free(v);
+beacon_json_stream_free(s);
+```
+
+The shared conformance corpus runs per-chunk streaming transcripts through Python, JavaScript and the C ABI and asserts they are byte-identical.
 
 <Aside type="note">
 Committed items are top-level: an array element or object member commits as a **whole** once the next one begins (its nested structure is fully parsed by then). beacon does not sub-stream inside an element.

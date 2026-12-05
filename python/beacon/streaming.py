@@ -1,29 +1,36 @@
-"""Incremental JSON over a growing stream, built on the stateless
-:func:`parse_partial`.
+"""Streaming engines: incremental JSON, redaction and tool-call detection over
+a stream of text chunks.
 
-A :class:`StreamParser` accumulates chunks and, after each, reports the best
-value so far, whether the value is complete, and any **newly-committed** top-level
-items — elements of a top-level array, ``(key, value)`` members of a top-level
-object, or a lone scalar at the end. An item is committed only once no further
-input can change it (its following delimiter has been seen, or the stream was
-closed), so committed items never change and are emitted exactly once.
+All three run in the Rust core and do work proportional to each new chunk, not
+to everything received so far, so a long stream costs linear time.
 
-**Chunk-boundary invariance** is the key property: the same bytes split into
-chunks *any* way yield the same sequence of committed items and the same final
-value. It follows from re-parsing the whole accumulated buffer and never
-committing the last, still-growing element until it is delimited.
+* :class:`StreamParser` / :func:`stream_json` — after every chunk, ``complete``
+  and ``consumed`` equal :func:`parse_partial` of the whole buffer, and the
+  **newly-committed** top-level items (elements of a top-level array,
+  ``(key, value)`` members of a top-level object, or a lone scalar at the end)
+  are reported exactly once. An item is committed once a following item has
+  started or the value is complete; :meth:`StreamParser.close` flushes the rest.
+  **Chunk-boundary invariance**: the same bytes split into chunks *any* way
+  yield the same committed items and the same final value (except for an
+  object with a duplicate key, whose member commits with its value as of the
+  next member's start).
+* :class:`StreamRedactor` / :func:`stream_redact` — the concatenation of what it
+  returns equals :func:`redact` of the whole text, for any chunking, so a secret
+  is never emitted across a chunk boundary.
+* :class:`StreamToolCalls` / :func:`stream_tool_calls` — each tool call is
+  emitted once it has fully parsed, in text order.
 
-Everything here is deterministic — no clock, no model, no network — and adds no
-new parser: it is :func:`parse_partial` driven incrementally.
+Everything here is deterministic — no clock, no model, no network.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import dataclasses
+import operator
 from typing import Any, Iterable, Iterator, Mapping, Optional
 
-from ._api import PartialResult, Policy, detect_pii, parse_partial, parse_tool_calls, redact
-from .errors import BeaconError
+from . import _beacon_native as _native
+from ._api import Policy, _redact_args, _require_str
 
 __all__ = [
     "StreamUpdate",
@@ -35,8 +42,10 @@ __all__ = [
     "stream_tool_calls",
 ]
 
+_UNSET: Any = object()
 
-@dataclass(frozen=True)
+
+@dataclasses.dataclass(frozen=True)
 class StreamUpdate:
     """The state after feeding one chunk (or closing).
 
@@ -45,32 +54,45 @@ class StreamUpdate:
     code points parsed into ``value``; ``committed`` are the top-level items that
     settled *in this update* (array elements, object ``(key, value)`` members, or
     a final scalar) — each is yielded exactly once, in order.
+
+    ``value`` is computed when first read (it is :func:`parse_partial` of the
+    buffer at this update), so streaming only the ``committed`` items never pays
+    for rebuilding the whole value on every chunk.
     """
 
     value: Any
     complete: bool
     consumed: int
-    committed: tuple[Any, ...] = field(default_factory=tuple)
+    committed: tuple[Any, ...] = dataclasses.field(default_factory=tuple)
+
+    @classmethod
+    def _lazy(
+        cls, source: Any, buffered: int, complete: bool, consumed: int, committed: tuple[Any, ...]
+    ) -> StreamUpdate:
+        update = object.__new__(cls)
+        update.__dict__.update(
+            _source=source, _buffered=buffered, complete=complete, consumed=consumed, committed=committed
+        )
+        return update
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (StreamUpdate, (self.value, self.complete, self.consumed, self.committed))
 
 
-def _committed_count(value: Any, complete: bool, closed: bool) -> int:
-    if isinstance(value, (list, dict)):
-        # Every element but the last is delimited (so final); the last is still
-        # growing until the container completes or the stream closes.
-        return len(value) if (complete or closed) else max(0, len(value) - 1)
-    # A bare scalar has no closing delimiter (``4`` could become ``42``), so it
-    # only settles when the stream is closed and parsed cleanly.
-    return 1 if (closed and complete) else 0
+def _get_value(self: StreamUpdate) -> Any:
+    d = self.__dict__
+    if "_value" not in d:
+        d["_value"] = d.pop("_source").value_at(d.pop("_buffered"))
+    return d["_value"]
 
 
-def _items(value: Any, start: int, end: int) -> list[Any]:
-    if start >= end:
-        return []
-    if isinstance(value, list):
-        return value[start:end]
-    if isinstance(value, dict):
-        return list(value.items())[start:end]
-    return [value]  # scalar: a single item at (0, 1)
+def _set_value(self: StreamUpdate, value: Any) -> None:
+    self.__dict__["_value"] = value
+
+
+# ``value`` stays a dataclass field (fields(), replace(), eq, hash and repr all
+# see it) but is read through a property so it can be materialized lazily.
+StreamUpdate.value = property(_get_value, _set_value, doc="The best value so far.")  # type: ignore[assignment]
 
 
 class StreamParser:
@@ -81,35 +103,28 @@ class StreamParser:
     """
 
     def __init__(self) -> None:
-        self._buf = ""
-        self._emitted = 0
-        self._closed = False
-        self._last: PartialResult | None = None
+        self._native = _native.JsonStream()
+        self._last: StreamUpdate | None = None
 
     def feed(self, chunk: str) -> StreamUpdate:
         """Append ``chunk`` and return the resulting :class:`StreamUpdate`."""
-        if self._closed:
+        if self._native.closed:
             raise ValueError("cannot feed a closed StreamParser")
         if not isinstance(chunk, str):
             raise TypeError(f"chunk must be str, got {type(chunk).__name__}")
-        self._buf += chunk
-        return self._update(closed=False)
+        return self._update(self._native.feed(chunk))
 
     def close(self) -> StreamUpdate:
         """Mark the stream ended and flush any remaining settled items.
 
         Idempotent: closing again yields an update with no new ``committed``.
         """
-        self._closed = True
-        return self._update(closed=True)
+        return self._update(self._native.close())
 
-    def _update(self, *, closed: bool) -> StreamUpdate:
-        result = parse_partial(self._buf)
-        self._last = result
-        count = _committed_count(result.value, result.complete, closed)
-        newly = _items(result.value, self._emitted, count)
-        self._emitted = count
-        return StreamUpdate(result.value, result.complete, result.consumed, tuple(newly))
+    def _update(self, state: tuple[bool, int, list[Any], int]) -> StreamUpdate:
+        complete, consumed, committed, buffered = state
+        self._last = StreamUpdate._lazy(self._native, buffered, complete, consumed, tuple(committed))
+        return self._last
 
     @property
     def value(self) -> Any:
@@ -125,10 +140,11 @@ class StreamParser:
 
     @property
     def closed(self) -> bool:
-        return self._closed
+        return bool(self._native.closed)
 
     def __repr__(self) -> str:
-        return f"StreamParser(buffered={len(self._buf)}, emitted={self._emitted}, closed={self._closed})"
+        n = self._native
+        return f"StreamParser(buffered={n.buffered_chars}, emitted={n.emitted}, closed={self.closed})"
 
 
 def stream_json(chunks: Iterable[str]) -> Iterator[Any]:
@@ -154,17 +170,18 @@ class StreamRedactor:
     """Redact PII and secrets over a stream, never emitting a secret across a
     chunk boundary.
 
-    Each :meth:`feed` returns the text that is now safe to emit — the redaction
-    of the buffer up to a cut placed *before* any match that could still be
-    growing. A match that spans a chunk boundary is therefore held back until it
-    completes and is redacted. Call :meth:`close` to flush the tail.
+    Each :meth:`feed` returns the text that is now safe to emit (often ``""``):
+    text is finalized in steps of about ``max_secret_len`` characters, keeping
+    the last ``max_secret_len`` characters back so that a match still growing at
+    the end is never cut. Call :meth:`close` to flush the tail.
 
     The guarantee: the concatenation of every :meth:`feed` / :meth:`close` return
-    value equals :func:`redact` of the whole text — for *any* chunking — so a
-    secret is never emitted in the clear. This holds for secrets up to
-    ``max_secret_len`` characters (default 1024); a longer secret (e.g. a large
-    PEM block) is reliably redacted only once fully buffered or at :meth:`close`.
-    Deterministic; same bytes, same output, regardless of split.
+    value equals :func:`redact` of the whole text — for *any* chunking — as long
+    as no match is longer than ``max_secret_len`` characters (default 1024). A
+    longer one (e.g. a large PEM block) is reliably redacted only if it arrives
+    within one step, or at :meth:`close`. Options are validated when the
+    redactor is created. Deterministic: same bytes, same output, regardless of
+    split.
     """
 
     def __init__(
@@ -177,58 +194,32 @@ class StreamRedactor:
         replacement: str = "[REDACTED:{label}]",
         max_secret_len: int = 1024,
     ) -> None:
+        max_secret_len = operator.index(max_secret_len)
         if max_secret_len < 1:
             raise ValueError("max_secret_len must be >= 1")
-        self._buf = ""
-        self._cut = 0  # buffer chars already finalized (a non-match boundary)
-        self._emitted = 0  # redacted chars already returned
-        self._closed = False
-        self._hold = max_secret_len - 1
-        self._replacement = replacement
-        self._kw: dict[str, Any] = {"policy": policy, "exclude": exclude, "patterns": patterns, "terms": terms}
+        _require_str(replacement, "replacement")
+        args = _redact_args(policy, exclude, patterns, terms)
+        self._native = _native.RedactStream(*args, replacement, max_secret_len)
 
     def feed(self, chunk: str) -> str:
         """Append ``chunk``; return the newly safe-to-emit redacted text."""
-        if self._closed:
+        if self._native.closed:
             raise ValueError("cannot feed a closed StreamRedactor")
         if not isinstance(chunk, str):
             raise TypeError(f"chunk must be str, got {type(chunk).__name__}")
-        self._buf += chunk
-        return self._flush(final=False)
+        return self._native.feed(chunk)
 
     def close(self) -> str:
         """Flush and redact the remaining tail. Idempotent."""
-        out = self._flush(final=True)
-        self._closed = True
-        return out
-
-    def _flush(self, *, final: bool) -> str:
-        if final:
-            cut = len(self._buf)
-        else:
-            cut = max(self._cut, len(self._buf) - self._hold)
-            if cut > self._cut:
-                # never cut inside a complete match (detect_pii is position-sorted)
-                for f in detect_pii(self._buf, **self._kw):
-                    if f["start"] < cut < f["end"]:
-                        cut = f["end"]
-                        break
-                    if f["start"] >= cut:
-                        break
-        if cut <= self._cut:
-            return ""
-        redacted_prefix = redact(self._buf[:cut], replacement=self._replacement, **self._kw)
-        out = redacted_prefix[self._emitted :]
-        self._cut = cut
-        self._emitted = len(redacted_prefix)
-        return out
+        return self._native.close()
 
     @property
     def closed(self) -> bool:
-        return self._closed
+        return bool(self._native.closed)
 
     def __repr__(self) -> str:
-        return f"StreamRedactor(buffered={len(self._buf)}, finalized={self._cut}, closed={self._closed})"
+        n = self._native
+        return f"StreamRedactor(buffered={n.buffered_chars}, finalized={n.finalized_chars}, closed={self.closed})"
 
 
 def stream_redact(chunks: Iterable[str], **kwargs: Any) -> Iterator[str]:
@@ -257,60 +248,43 @@ def stream_redact(chunks: Iterable[str], **kwargs: Any) -> Iterator[str]:
 class StreamToolCalls:
     """Detect tool calls over a stream, emitting each as it completes.
 
-    Each :meth:`feed` re-reads the accumulated buffer with
-    :func:`parse_tool_calls` and returns the tool calls that are newly complete —
-    across every format beacon recognizes (Hermes, OpenAI/Anthropic JSON,
-    Mistral, Llama, XML, python call syntax). A call is emitted only once it has
+    Across every format beacon recognizes (Hermes, OpenAI/Anthropic JSON,
+    Mistral, Llama, XML, python call syntax), a call is emitted only once it has
     fully parsed, in text order, so a call split across chunks is never emitted
-    half-formed. While the buffer ends in an incomplete or malformed call
-    (:func:`parse_tool_calls` is all-or-nothing and raises), nothing new is
-    emitted; the call is released once it completes.
+    half-formed. The buffer is re-read with :func:`parse_tool_calls` only when a
+    chunk contains a character that can close a call (``)``, ``}``, ``]`` or
+    ``>``), and always at :meth:`close`; while the buffer ends in an incomplete
+    or malformed call (:func:`parse_tool_calls` is all-or-nothing), nothing new
+    is emitted and the call is released once it completes.
 
     The collected result equals :func:`parse_tool_calls` of the whole text, in
-    order, for any chunking — provided the whole text parses cleanly (:meth:`close`
-    re-reads the full buffer) and uses a single tool-call format, as a real model
-    stream does (:func:`parse_tool_calls` detects one format per text).
-    Deterministic; no new parser.
+    order, for any chunking — provided the whole text parses cleanly and uses a
+    single tool-call format, as a real model stream does
+    (:func:`parse_tool_calls` detects one format per text). Deterministic.
     """
 
     def __init__(self, *, include_format: bool = False) -> None:
-        self._buf = ""
-        self._emitted = 0
-        self._closed = False
-        self._include_format = bool(include_format)
+        self._native = _native.ToolCallStream(bool(include_format))
 
     def feed(self, chunk: str) -> list[dict[str, Any]]:
         """Append ``chunk``; return the tool calls that are now complete."""
-        if self._closed:
+        if self._native.closed:
             raise ValueError("cannot feed a closed StreamToolCalls")
         if not isinstance(chunk, str):
             raise TypeError(f"chunk must be str, got {type(chunk).__name__}")
-        self._buf += chunk
-        return self._flush()
+        return self._native.feed(chunk)
 
     def close(self) -> list[dict[str, Any]]:
         """Flush any final complete calls. Idempotent."""
-        out = self._flush()
-        self._closed = True
-        return out
-
-    def _flush(self) -> list[dict[str, Any]]:
-        try:
-            calls = parse_tool_calls(self._buf, include_format=self._include_format)
-        except (BeaconError, ValueError, TypeError):
-            # the buffer ends in an incomplete or malformed call — hold until it
-            # completes (parse_tool_calls is all-or-nothing)
-            return []
-        new = calls[self._emitted :]
-        self._emitted = len(calls)
-        return new
+        return self._native.close()
 
     @property
     def closed(self) -> bool:
-        return self._closed
+        return bool(self._native.closed)
 
     def __repr__(self) -> str:
-        return f"StreamToolCalls(buffered={len(self._buf)}, emitted={self._emitted}, closed={self._closed})"
+        n = self._native
+        return f"StreamToolCalls(buffered={n.buffered_chars}, emitted={n.emitted}, closed={self.closed})"
 
 
 def stream_tool_calls(chunks: Iterable[str], *, include_format: bool = False) -> Iterator[dict[str, Any]]:
