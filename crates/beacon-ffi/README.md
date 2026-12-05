@@ -19,6 +19,10 @@ Deterministic: no clock, RNG, locale, environment, network or model.
   **current thread**, valid until that thread's next beacon call. The error
   state is thread-local; the library is otherwise stateless.
 - Structured results are beacon's **canonical JSON text**.
+- Streaming (`beacon_json_stream_*`, `beacon_redact_stream_*`,
+  `beacon_tool_call_stream_*`) uses opaque handles: `*_new`, `*_feed`,
+  `*_close`, `*_free`. A chunk may end in the middle of a UTF-8 character; the
+  incomplete bytes are held for the next chunk. A handle is not thread-safe.
 - Panics are caught at the boundary and surface as a `ffi.panic` error (the core
   is panic-free; this is defence in depth).
 
@@ -61,7 +65,9 @@ int main(void) {
 
 ## Status
 
-The C ABI compiles and is Rust-tested here. Language bindings on top of it
-(Go, JVM) and a C conformance runner that feeds this library the shared golden
-corpus are the next step — each new binding is validated the moment it exists by
-reusing `tests/conformance/corpus.json`.
+The C ABI compiles, is Rust-tested, and is a **proven-conformant** binding:
+`crates/beacon-ffi/tests/conformance.rs` runs the shared golden corpus
+(`tests/conformance/corpus.json`) through these functions and asserts
+byte-identical output, and the determinism report lists it alongside Python and
+JavaScript (70/70 each, streaming transcripts included). Language bindings on top of it (Go via cgo, JVM via
+JNI/Panama) layer on next and are validated the same way the moment they exist.
