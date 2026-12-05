@@ -12,7 +12,7 @@ mod convert;
 #[pyo3::pymodule]
 mod _beacon_native {
     use pyo3::prelude::*;
-    use pyo3::types::{PyDict, PyList, PyString};
+    use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 
     use crate::convert::{
         errors_to_py, hash_py, py_to_value, schema_validation_err, template_value, to_py_err, value_to_py,
@@ -334,6 +334,177 @@ mod _beacon_native {
             list.append(d)?;
         }
         Ok(list)
+    }
+
+    // ------------------------------------------------------------- streaming
+
+    fn committed_to_py<'py>(
+        py: Python<'py>,
+        items: Vec<beacon_core::stream::Committed>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        use beacon_core::stream::Committed;
+        let list = PyList::empty(py);
+        for item in items {
+            match item {
+                Committed::Item(v) => list.append(value_to_py(py, &v)?)?,
+                Committed::Member(k, v) => {
+                    let key = PyString::new(py, &k).into_any();
+                    list.append(PyTuple::new(py, [key, value_to_py(py, &v)?])?)?;
+                }
+            }
+        }
+        Ok(list)
+    }
+
+    type JsonUpdateTuple<'py> = (bool, usize, Bound<'py, PyList>, usize);
+
+    fn json_update<'py>(py: Python<'py>, u: beacon_core::stream::JsonUpdate) -> PyResult<JsonUpdateTuple<'py>> {
+        Ok((u.complete, u.consumed, committed_to_py(py, u.committed)?, u.buffered))
+    }
+
+    /// Incremental `parse_partial` with committed top-level items. Wrapped by
+    /// `beacon.StreamParser`.
+    #[pyclass(module = "beacon._beacon_native")]
+    struct JsonStream {
+        inner: beacon_core::stream::JsonStream,
+    }
+
+    #[pymethods]
+    impl JsonStream {
+        #[new]
+        fn new() -> Self {
+            JsonStream { inner: beacon_core::stream::JsonStream::new() }
+        }
+
+        /// Returns `(complete, consumed, committed, buffered_bytes)`.
+        fn feed<'py>(&mut self, py: Python<'py>, chunk: &str) -> PyResult<JsonUpdateTuple<'py>> {
+            let u = self.inner.feed(chunk).map_err(|e| to_py_err(py, e))?;
+            json_update(py, u)
+        }
+
+        fn close<'py>(&mut self, py: Python<'py>) -> PyResult<JsonUpdateTuple<'py>> {
+            json_update(py, self.inner.close())
+        }
+
+        /// `parse_partial(...).value` of the first `buffered` bytes.
+        fn value_at<'py>(&self, py: Python<'py>, buffered: usize) -> PyResult<Bound<'py, PyAny>> {
+            value_to_py(py, &self.inner.value_at(buffered))
+        }
+
+        #[getter]
+        fn closed(&self) -> bool {
+            self.inner.is_closed()
+        }
+
+        #[getter]
+        fn buffered_chars(&self) -> usize {
+            self.inner.buffered_chars()
+        }
+
+        #[getter]
+        fn emitted(&self) -> usize {
+            self.inner.emitted()
+        }
+    }
+
+    /// Streaming redaction. Wrapped by `beacon.StreamRedactor`.
+    #[pyclass(module = "beacon._beacon_native")]
+    struct RedactStream {
+        inner: beacon_core::stream::RedactStream,
+    }
+
+    #[pymethods]
+    impl RedactStream {
+        #[new]
+        #[pyo3(signature = (policy, exclude, patterns, terms, replacement, max_secret_len))]
+        fn new(
+            py: Python<'_>,
+            policy: &str,
+            exclude: Vec<String>,
+            patterns: Vec<(String, String)>,
+            terms: Vec<(String, Vec<String>)>,
+            replacement: &str,
+            max_secret_len: usize,
+        ) -> PyResult<Self> {
+            let spec = Spec { labels: spec_labels(py, policy, &exclude)?, custom: &patterns, terms: &terms };
+            let inner = beacon_core::stream::RedactStream::new(&spec, replacement, max_secret_len)
+                .map_err(|e| to_py_err(py, e))?;
+            Ok(RedactStream { inner })
+        }
+
+        fn feed(&mut self, py: Python<'_>, chunk: &str) -> PyResult<String> {
+            self.inner.feed(chunk).map_err(|e| to_py_err(py, e))
+        }
+
+        fn close(&mut self) -> String {
+            self.inner.close()
+        }
+
+        #[getter]
+        fn closed(&self) -> bool {
+            self.inner.is_closed()
+        }
+
+        #[getter]
+        fn buffered_chars(&self) -> usize {
+            self.inner.buffered_chars()
+        }
+
+        #[getter]
+        fn finalized_chars(&self) -> usize {
+            self.inner.finalized_chars()
+        }
+    }
+
+    /// Streaming tool-call detection. Wrapped by `beacon.StreamToolCalls`.
+    #[pyclass(module = "beacon._beacon_native")]
+    struct ToolCallStream {
+        inner: beacon_core::stream::ToolCallStream,
+        include_format: bool,
+    }
+
+    impl ToolCallStream {
+        fn calls<'py>(&self, py: Python<'py>, calls: Vec<ToolCall>) -> PyResult<Bound<'py, PyList>> {
+            let list = PyList::empty(py);
+            for call in calls {
+                list.append(call_to_py(py, call, self.include_format)?)?;
+            }
+            Ok(list)
+        }
+    }
+
+    #[pymethods]
+    impl ToolCallStream {
+        #[new]
+        #[pyo3(signature = (include_format))]
+        fn new(include_format: bool) -> Self {
+            ToolCallStream { inner: beacon_core::stream::ToolCallStream::new(), include_format }
+        }
+
+        fn feed<'py>(&mut self, py: Python<'py>, chunk: &str) -> PyResult<Bound<'py, PyList>> {
+            let calls = self.inner.feed(chunk).map_err(|e| to_py_err(py, e))?;
+            self.calls(py, calls)
+        }
+
+        fn close<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+            let calls = self.inner.close();
+            self.calls(py, calls)
+        }
+
+        #[getter]
+        fn closed(&self) -> bool {
+            self.inner.is_closed()
+        }
+
+        #[getter]
+        fn buffered_chars(&self) -> usize {
+            self.inner.buffered_chars()
+        }
+
+        #[getter]
+        fn emitted(&self) -> usize {
+            self.inner.emitted()
+        }
     }
 
     fn policy(
