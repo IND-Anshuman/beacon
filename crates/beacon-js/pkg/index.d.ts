@@ -139,3 +139,67 @@ export function retryBackoffMs(opts: {
   jitterPercent?: number;
   jitterKey?: string;
 }): number;
+
+// ------------------------------------------------------------------ streaming
+
+/** A chunk of a stream: text, or UTF-8 bytes (which may split a character). */
+export type Chunk = string | Uint8Array;
+
+/** A committed item: an array element / final scalar, or an object member `[key, value]`. */
+export type Committed = JsonValue | [string, JsonValue];
+
+/** The state after one `feed` (or `close`). `value` is computed when first read. */
+export declare class StreamUpdate {
+  private constructor();
+  /** The best value so far: `parsePartial` of the buffer at this update. */
+  readonly value: JsonValue;
+  readonly complete: boolean;
+  /** Code points parsed into `value`. */
+  readonly consumed: number;
+  /** Top-level items that settled in this update, each reported once, in order. */
+  readonly committed: Committed[];
+  toJSON(): { value: JsonValue; complete: boolean; consumed: number; committed: Committed[] };
+}
+
+/** Incremental JSON over a stream; linear in the stream length. */
+export declare class StreamParser {
+  /** Append a chunk. Throws a `BeaconError` with code `stream.closed` after `close()`. */
+  feed(chunk: Chunk): StreamUpdate;
+  /** End the stream and flush the final item. Idempotent. */
+  close(): StreamUpdate;
+  readonly value: JsonValue;
+  readonly complete: boolean;
+  readonly consumed: number;
+  readonly closed: boolean;
+}
+
+/** Streaming redaction: the concatenated output equals `redact(wholeText)`. */
+export declare class StreamRedactor {
+  constructor(opts?: { policy?: RedactPolicy; replacement?: string; maxSecretLen?: number });
+  /** Append a chunk; returns the newly safe-to-emit redacted text (often `''`). */
+  feed(chunk: Chunk): string;
+  /** Flush and redact the remaining tail. Idempotent. */
+  close(): string;
+  readonly closed: boolean;
+}
+
+/** Streaming tool-call detection: each call is emitted once it has fully parsed. */
+export declare class StreamToolCalls {
+  constructor(opts?: { includeFormat?: boolean });
+  feed(chunk: Chunk): ToolCall[];
+  close(): ToolCall[];
+  readonly closed: boolean;
+}
+
+/** Yield each committed top-level item from a (sync or async) stream of chunks. */
+export function streamJson(chunks: Iterable<Chunk> | AsyncIterable<Chunk>): AsyncGenerator<Committed, void, undefined>;
+/** Yield safe-to-emit redacted text from a (sync or async) stream of chunks. */
+export function streamRedact(
+  chunks: Iterable<Chunk> | AsyncIterable<Chunk>,
+  opts?: { policy?: RedactPolicy; replacement?: string; maxSecretLen?: number },
+): AsyncGenerator<string, void, undefined>;
+/** Yield each tool call from a (sync or async) stream of chunks as it completes. */
+export function streamToolCalls(
+  chunks: Iterable<Chunk> | AsyncIterable<Chunk>,
+  opts?: { includeFormat?: boolean },
+): AsyncGenerator<ToolCall, void, undefined>;
