@@ -19,11 +19,11 @@ use beacon_core::injection;
 use beacon_core::json;
 use beacon_core::normalize::{self, Form, Options};
 use beacon_core::parse_tool_call::{self, ToolCall};
+use beacon_core::partial;
 use beacon_core::redact::{self, Spec};
 use beacon_core::repair;
 use beacon_core::retry::{self, Policy};
 use beacon_core::template::{self, Escape};
-use beacon_core::partial;
 use beacon_core::validate_schema;
 use beacon_core::value::Value;
 use wasm_bindgen::prelude::*;
@@ -39,8 +39,9 @@ fn to_err(e: BlockError) -> JsValue {
 }
 
 fn parse_json(text: &str, what: &str) -> Result<Value, JsValue> {
-    json::parse_document(text)
-        .map_err(|e| to_err(BlockError::at(ErrorKind::Malformed, e.code, format!("{what}: {}", e.message), text, e.byte)))
+    json::parse_document(text).map_err(|e| {
+        to_err(BlockError::at(ErrorKind::Malformed, e.code, format!("{what}: {}", e.message), text, e.byte))
+    })
 }
 
 fn obj(pairs: Vec<(&str, Value)>) -> Value {
@@ -102,12 +103,8 @@ pub fn repair_json(text: &str) -> Result<String, JsValue> {
 #[wasm_bindgen(js_name = parsePartial)]
 pub fn parse_partial(text: &str) -> String {
     let out = partial::parse_partial(text);
-    obj(vec![
-        ("value", out.value),
-        ("complete", Value::Bool(out.complete)),
-        ("consumed", n(out.consumed as i64)),
-    ])
-    .to_json()
+    obj(vec![("value", out.value), ("complete", Value::Bool(out.complete)), ("consumed", n(out.consumed as i64))])
+        .to_json()
 }
 
 // ------------------------------------------------------------------ tool calls
@@ -392,4 +389,140 @@ pub fn retry_backoff_ms(
         return Err(to_err(BlockError::invalid_argument("retry.invalid_attempt", "attempt must be at least 1")));
     }
     Ok(retry::backoff_ms(attempt, &policy) as f64)
+}
+
+// ------------------------------------------------------------------ streaming
+
+/// Incremental JSON over a stream of chunks. `feed`/`close` return the update
+/// as canonical JSON text `{complete, consumed, committed, buffered}` (a
+/// committed object member is `[key, value]`); `valueAt(buffered)` is the best
+/// value at that update. Wrapped by `StreamParser` in the npm facade.
+#[wasm_bindgen(js_name = JsonStream)]
+pub struct JsonStreamHandle {
+    inner: beacon_core::stream::JsonStream,
+}
+
+#[wasm_bindgen(js_class = JsonStream)]
+impl JsonStreamHandle {
+    #[wasm_bindgen(constructor)]
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> JsonStreamHandle {
+        JsonStreamHandle { inner: beacon_core::stream::JsonStream::new() }
+    }
+
+    pub fn feed(&mut self, chunk: &str) -> Result<String, JsValue> {
+        Ok(self.inner.feed(chunk).map_err(to_err)?.into_value().to_json())
+    }
+
+    pub fn close(&mut self) -> String {
+        self.inner.close().into_value().to_json()
+    }
+
+    #[wasm_bindgen(js_name = valueAt)]
+    pub fn value_at(&self, buffered: usize) -> String {
+        self.inner.value_at(buffered).to_json()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn closed(&self) -> bool {
+        self.inner.is_closed()
+    }
+
+    #[wasm_bindgen(getter, js_name = bufferedChars)]
+    pub fn buffered_chars(&self) -> usize {
+        self.inner.buffered_chars()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn emitted(&self) -> usize {
+        self.inner.emitted()
+    }
+}
+
+/// Streaming redaction: `feed`/`close` return the newly finalized redacted
+/// text. Wrapped by `StreamRedactor` in the npm facade.
+#[wasm_bindgen(js_name = RedactStream)]
+pub struct RedactStreamHandle {
+    inner: beacon_core::stream::RedactStream,
+}
+
+#[wasm_bindgen(js_class = RedactStream)]
+impl RedactStreamHandle {
+    #[wasm_bindgen(constructor)]
+    pub fn new(policy: &str, replacement: &str, max_secret_len: usize) -> Result<RedactStreamHandle, JsValue> {
+        let labels = redact::policy_labels(policy).map_err(to_err)?.to_vec();
+        let spec = Spec { labels, custom: &[], terms: &[] };
+        let inner = beacon_core::stream::RedactStream::new(&spec, replacement, max_secret_len).map_err(to_err)?;
+        Ok(RedactStreamHandle { inner })
+    }
+
+    pub fn feed(&mut self, chunk: &str) -> Result<String, JsValue> {
+        self.inner.feed(chunk).map_err(to_err)
+    }
+
+    pub fn close(&mut self) -> String {
+        self.inner.close()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn closed(&self) -> bool {
+        self.inner.is_closed()
+    }
+
+    #[wasm_bindgen(getter, js_name = bufferedChars)]
+    pub fn buffered_chars(&self) -> usize {
+        self.inner.buffered_chars()
+    }
+
+    #[wasm_bindgen(getter, js_name = finalizedChars)]
+    pub fn finalized_chars(&self) -> usize {
+        self.inner.finalized_chars()
+    }
+}
+
+/// Streaming tool-call detection: `feed`/`close` return the newly complete
+/// calls as canonical JSON text. Wrapped by `StreamToolCalls` in the facade.
+#[wasm_bindgen(js_name = ToolCallStream)]
+pub struct ToolCallStreamHandle {
+    inner: beacon_core::stream::ToolCallStream,
+    include_format: bool,
+}
+
+impl ToolCallStreamHandle {
+    fn calls_json(&self, calls: Vec<ToolCall>) -> String {
+        Value::Array(calls.into_iter().map(|c| call_value(c, self.include_format)).collect()).to_json()
+    }
+}
+
+#[wasm_bindgen(js_class = ToolCallStream)]
+impl ToolCallStreamHandle {
+    #[wasm_bindgen(constructor)]
+    pub fn new(include_format: bool) -> ToolCallStreamHandle {
+        ToolCallStreamHandle { inner: beacon_core::stream::ToolCallStream::new(), include_format }
+    }
+
+    pub fn feed(&mut self, chunk: &str) -> Result<String, JsValue> {
+        let calls = self.inner.feed(chunk).map_err(to_err)?;
+        Ok(self.calls_json(calls))
+    }
+
+    pub fn close(&mut self) -> String {
+        let calls = self.inner.close();
+        self.calls_json(calls)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn closed(&self) -> bool {
+        self.inner.is_closed()
+    }
+
+    #[wasm_bindgen(getter, js_name = bufferedChars)]
+    pub fn buffered_chars(&self) -> usize {
+        self.inner.buffered_chars()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn emitted(&self) -> usize {
+        self.inner.emitted()
+    }
 }
