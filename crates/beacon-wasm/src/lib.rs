@@ -9,12 +9,12 @@
 //! Requests are parsed with beacon's own strict JSON parser and every block
 //! runs the exact code the Python package runs, so results are identical.
 
+use beacon_core::citations;
 use beacon_core::error::{BlockError, ErrorKind};
 use beacon_core::extract_json::{self, Kind, Select};
 use beacon_core::hash::hash_value;
-use beacon_core::json::parse_document;
-use beacon_core::citations;
 use beacon_core::injection;
+use beacon_core::json::parse_document;
 use beacon_core::normalize::{self, Form, Options};
 use beacon_core::parse_tool_call;
 use beacon_core::partial;
@@ -123,9 +123,8 @@ fn arg_bool(req: &Value, key: &str, default: bool) -> bool {
 /// parsed with beacon's strict parser so error positions point into that text.
 fn arg_json(req: &Value, key: &str, default: Value) -> Result<Value, BlockError> {
     if let Some(Value::Str(text)) = req.get(&format!("{key}_text")) {
-        return parse_document(text).map_err(|e| {
-            BlockError::at(ErrorKind::Malformed, e.code, format!("{key}: {}", e.message), text, e.byte)
-        });
+        return parse_document(text)
+            .map_err(|e| BlockError::at(ErrorKind::Malformed, e.code, format!("{key}: {}", e.message), text, e.byte));
     }
     Ok(req.get(key).cloned().unwrap_or(default))
 }
@@ -246,7 +245,9 @@ fn op_tool_calls(req: &Value) -> Result<Value, BlockError> {
     Ok(Value::Array(
         calls
             .into_iter()
-            .map(|c| obj(vec![("name", s(&c.name)), ("arguments", Value::Object(c.arguments)), ("format", s(c.format))]))
+            .map(|c| {
+                obj(vec![("name", s(&c.name)), ("arguments", Value::Object(c.arguments)), ("format", s(c.format))])
+            })
             .collect(),
     ))
 }
