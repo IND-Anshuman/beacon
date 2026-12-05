@@ -28,6 +28,7 @@ pub mod partial;
 pub mod redact;
 pub mod repair;
 pub mod retry;
+pub mod stream;
 pub mod template;
 pub mod validate_schema;
 pub mod value;
