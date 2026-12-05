@@ -63,16 +63,16 @@ pub fn parse_partial(text: &str) -> PartialResult {
     }
 }
 
-struct Partial<'a> {
+pub(crate) struct Partial<'a> {
     text: &'a str,
     bytes: &'a [u8],
-    pos: usize,
+    pub(crate) pos: usize,
     /// Set when the input ended before the value was complete.
-    truncated: bool,
+    pub(crate) truncated: bool,
 }
 
 impl<'a> Partial<'a> {
-    fn new(text: &'a str) -> Self {
+    pub(crate) fn new(text: &'a str) -> Self {
         Partial { text, bytes: text.as_bytes(), pos: 0, truncated: false }
     }
 
@@ -247,7 +247,7 @@ impl<'a> Partial<'a> {
     /// on out-of-contract bytes it is lenient inside the string (a bad escape is
     /// kept literally, a bad `\u` becomes U+FFFD, a raw control character is
     /// kept); strict JSON prefixes never exercise those paths.
-    fn parse_string(&mut self) -> String {
+    pub(crate) fn parse_string(&mut self) -> String {
         self.pos += 1; // opening quote
         let mut out = String::new();
         loop {
@@ -354,7 +354,7 @@ impl<'a> Partial<'a> {
     /// number. A trailing `.`, `e`, `e-`, … or a lone `-` at end of input is a
     /// truncated number: the valid part so far is returned (or `None` for a
     /// lone `-`).
-    fn parse_number(&mut self) -> Option<Value> {
+    pub(crate) fn parse_number(&mut self) -> Option<Value> {
         let start = self.pos;
         if self.peek() == Some(b'-') {
             self.pos += 1;

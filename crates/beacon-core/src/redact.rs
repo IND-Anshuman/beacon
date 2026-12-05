@@ -208,75 +208,314 @@ pub fn check_label(label: &str) -> Result<(), BlockError> {
     }
 }
 
-struct RawMatch {
-    start: usize,
-    end: usize,
+pub(crate) struct RawMatch {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
     priority: usize,
-    label: String,
+    pub(crate) label: String,
 }
 
-/// Finds all non-overlapping sensitive spans, in order. Byte offsets.
-fn find(text: &str, spec: &Spec<'_>) -> Result<Vec<RawMatch>, BlockError> {
-    let mut raw = Vec::new();
-    let detectors = builtins()?;
-    for (priority, label) in BUILTIN_LABELS.iter().enumerate() {
-        if !spec.labels.contains(label) {
-            continue;
+enum Pattern {
+    Builtin(&'static Detector),
+    Custom(Regex),
+    Terms(AhoCorasick),
+}
+
+/// One detector of a compiled spec, with its merge priority and label.
+struct Scanner {
+    priority: usize,
+    label: String,
+    pattern: Pattern,
+}
+
+/// A [`Spec`] with its custom patterns and term lists compiled once, so it can
+/// be applied many times (the streaming redactor reuses it on every step).
+pub(crate) struct CompiledSpec {
+    scanners: Vec<Scanner>,
+}
+
+/// One candidate match of a scanner: the whole match (which decides where the
+/// scanner resumes) and the sensitive span, if it is one.
+struct Candidate {
+    start: usize,
+    end: usize,
+    hit: Option<(usize, usize)>,
+}
+
+impl Scanner {
+    /// The leftmost candidate starting at or after `at`.
+    fn candidate_at(&self, text: &str, at: usize) -> Option<Candidate> {
+        match &self.pattern {
+            Pattern::Builtin(det) => {
+                if det.group == 0 {
+                    let m = det.regex.find_at(text, at)?;
+                    let hit = (m.start() < m.end() && passes(det.check, text, m.start(), m.end()))
+                        .then_some((m.start(), m.end()));
+                    Some(Candidate { start: m.start(), end: m.end(), hit })
+                } else {
+                    let caps = det.regex.captures_at(text, at)?;
+                    let whole = caps.get(0)?;
+                    let hit = caps
+                        .get(det.group)
+                        .filter(|g| g.start() < g.end() && passes(det.check, text, g.start(), g.end()))
+                        .map(|g| (g.start(), g.end()));
+                    Some(Candidate { start: whole.start(), end: whole.end(), hit })
+                }
+            }
+            Pattern::Custom(re) => {
+                let m = re.find_at(text, at)?;
+                let hit = (m.start() < m.end()).then_some((m.start(), m.end()));
+                Some(Candidate { start: m.start(), end: m.end(), hit })
+            }
+            Pattern::Terms(ac) => {
+                let m = ac.find(aho_corasick::Input::new(text).span(at..text.len()))?;
+                let hit = passes(Check::WordBounded, text, m.start(), m.end()).then_some((m.start(), m.end()));
+                Some(Candidate { start: m.start(), end: m.end(), hit })
+            }
         }
-        for det in detectors.iter().filter(|d| d.label == *label) {
-            for caps in det.regex.captures_iter(text) {
-                let Some(m) = caps.get(det.group) else { continue };
-                if m.start() < m.end() && passes(det.check, text, m.start(), m.end()) {
-                    raw.push(RawMatch { start: m.start(), end: m.end(), priority, label: det.label.to_string() });
+    }
+
+    fn raw(&self, start: usize, end: usize) -> RawMatch {
+        RawMatch { start, end, priority: self.priority, label: self.label.clone() }
+    }
+
+    /// Every match in the whole text, exactly as the batch block finds them.
+    fn find_all(&self, text: &str, raw: &mut Vec<RawMatch>) {
+        match &self.pattern {
+            Pattern::Builtin(det) => {
+                for caps in det.regex.captures_iter(text) {
+                    let Some(m) = caps.get(det.group) else { continue };
+                    if m.start() < m.end() && passes(det.check, text, m.start(), m.end()) {
+                        raw.push(self.raw(m.start(), m.end()));
+                    }
+                }
+            }
+            Pattern::Custom(re) => {
+                for m in re.find_iter(text) {
+                    if m.start() < m.end() {
+                        raw.push(self.raw(m.start(), m.end()));
+                    }
+                }
+            }
+            Pattern::Terms(ac) => {
+                for m in ac.find_iter(text) {
+                    if passes(Check::WordBounded, text, m.start(), m.end()) {
+                        raw.push(self.raw(m.start(), m.end()));
+                    }
                 }
             }
         }
     }
-    let mut priority = BUILTIN_LABELS.len();
-    for (label, pattern) in spec.custom {
-        check_label(label)?;
-        let re = Regex::new(pattern).map_err(|_| {
-            BlockError::invalid_argument(
-                "redact.invalid_pattern",
-                format!("invalid regular expression for label '{label}'"),
-            )
-        })?;
-        for m in re.find_iter(text) {
-            if m.start() < m.end() {
-                raw.push(RawMatch { start: m.start(), end: m.end(), priority, label: label.clone() });
-            }
-        }
-        priority += 1;
-    }
-    for (label, terms) in spec.terms {
-        check_label(label)?;
-        let terms: Vec<&String> = terms.iter().filter(|t| !t.is_empty()).collect();
-        if terms.is_empty() {
-            continue;
-        }
-        let ac: AhoCorasick = AhoCorasickBuilder::new()
-            .match_kind(MatchKind::LeftmostLongest)
-            .ascii_case_insensitive(true)
-            .build(&terms)
-            .map_err(|_| {
-                BlockError::invalid_argument("redact.invalid_terms", format!("invalid terms for label '{label}'"))
-            })?;
-        for m in ac.find_iter(text) {
-            if passes(Check::WordBounded, text, m.start(), m.end()) {
-                raw.push(RawMatch { start: m.start(), end: m.end(), priority, label: label.clone() });
-            }
-        }
-        priority += 1;
-    }
+}
 
+/// Sorts by start, longer first, then priority, and keeps each match that does
+/// not overlap the last kept one (`last_end`).
+fn merge(mut raw: Vec<RawMatch>, last_end: &mut usize, kept: &mut Vec<RawMatch>) {
     raw.sort_by(|a, b| a.start.cmp(&b.start).then(b.end.cmp(&a.end)).then(a.priority.cmp(&b.priority)));
-    let mut kept: Vec<RawMatch> = Vec::new();
     for m in raw {
-        if kept.last().is_none_or(|k| m.start >= k.end) {
+        if m.start >= *last_end {
+            *last_end = m.end;
             kept.push(m);
         }
     }
-    Ok(kept)
+}
+
+impl CompiledSpec {
+    pub(crate) fn compile(spec: &Spec<'_>) -> Result<Self, BlockError> {
+        let detectors = builtins()?;
+        let mut scanners = Vec::new();
+        for (priority, label) in BUILTIN_LABELS.iter().enumerate() {
+            if !spec.labels.contains(label) {
+                continue;
+            }
+            for det in detectors.iter().filter(|d| d.label == *label) {
+                scanners.push(Scanner { priority, label: det.label.to_string(), pattern: Pattern::Builtin(det) });
+            }
+        }
+        let mut priority = BUILTIN_LABELS.len();
+        for (label, pattern) in spec.custom {
+            check_label(label)?;
+            let re = Regex::new(pattern).map_err(|_| {
+                BlockError::invalid_argument(
+                    "redact.invalid_pattern",
+                    format!("invalid regular expression for label '{label}'"),
+                )
+            })?;
+            scanners.push(Scanner { priority, label: label.clone(), pattern: Pattern::Custom(re) });
+            priority += 1;
+        }
+        for (label, values) in spec.terms {
+            check_label(label)?;
+            let values: Vec<&String> = values.iter().filter(|t| !t.is_empty()).collect();
+            if values.is_empty() {
+                continue;
+            }
+            let ac: AhoCorasick = AhoCorasickBuilder::new()
+                .match_kind(MatchKind::LeftmostLongest)
+                .ascii_case_insensitive(true)
+                .build(&values)
+                .map_err(|_| {
+                    BlockError::invalid_argument("redact.invalid_terms", format!("invalid terms for label '{label}'"))
+                })?;
+            scanners.push(Scanner { priority, label: label.clone(), pattern: Pattern::Terms(ac) });
+            priority += 1;
+        }
+        Ok(CompiledSpec { scanners })
+    }
+
+    /// The longest candidate match (in code points) any detector finds in a
+    /// single left-to-right scan of `text`: the streaming redactor is exact
+    /// when this is at most `max_secret_len`.
+    #[cfg(test)]
+    pub(crate) fn longest_candidate(&self, text: &str) -> usize {
+        let mut longest = 0;
+        for scanner in &self.scanners {
+            let (mut at, mut last_end) = (0, None);
+            while at <= text.len() {
+                let Some(c) = scanner.candidate_at(text, at) else { break };
+                if c.start == c.end && Some(c.end) == last_end {
+                    match text[at..].chars().next() {
+                        Some(ch) => at += ch.len_utf8(),
+                        None => break,
+                    }
+                    continue;
+                }
+                longest = longest.max(text[c.start..c.end].chars().count());
+                at = c.end;
+                last_end = Some(c.end);
+            }
+        }
+        longest
+    }
+
+    /// All non-overlapping sensitive spans of `text`, in order (byte offsets).
+    pub(crate) fn find_all(&self, text: &str) -> Vec<RawMatch> {
+        let mut raw = Vec::new();
+        for s in &self.scanners {
+            s.find_all(text, &mut raw);
+        }
+        let (mut last_end, mut kept) = (0, Vec::new());
+        merge(raw, &mut last_end, &mut kept);
+        kept
+    }
+}
+
+/// Where one scanner's global left-to-right scan has reached.
+#[derive(Clone, Copy)]
+struct ScanState {
+    /// Every candidate starting before this has been seen.
+    resume: usize,
+    /// End of the last candidate (an empty match there is skipped, as the
+    /// batch iterators do).
+    last_end: Option<usize>,
+}
+
+/// [`CompiledSpec`] matching over a growing text, producing exactly the
+/// batch matches of the final text, provided no candidate match is longer than
+/// the stable margin the caller keeps unscanned (see [`Self::advance`]).
+pub(crate) struct IncrementalFinder {
+    spec: CompiledSpec,
+    states: Vec<ScanState>,
+    /// Sensitive spans found but not yet merged (some scanner may still find
+    /// an earlier or overlapping one).
+    pending: Vec<RawMatch>,
+    /// Final, merged matches not yet consumed by the caller.
+    pub(crate) kept: Vec<RawMatch>,
+    last_kept_end: usize,
+}
+
+impl IncrementalFinder {
+    pub(crate) fn new(spec: CompiledSpec) -> Self {
+        let states = vec![ScanState { resume: 0, last_end: None }; spec.scanners.len()];
+        IncrementalFinder { spec, states, pending: Vec::new(), kept: Vec::new(), last_kept_end: 0 }
+    }
+
+    /// Scans every detector forward over `text` and merges what is final.
+    ///
+    /// A candidate is final when it starts before byte `stable` (the caller
+    /// keeps at least `max_secret_len` code points after it) and ends before
+    /// the end of the text, or always when `last` (the text is complete).
+    /// Afterwards [`Self::kept`] holds every final match starting before
+    /// [`Self::frontier`] (at most `stable`; everything when `last`).
+    pub(crate) fn advance(&mut self, text: &str, stable: usize, last: bool) {
+        let len = text.len();
+        let limit = if last { len } else { stable };
+        for (scanner, state) in self.spec.scanners.iter().zip(self.states.iter_mut()) {
+            let mut at = state.resume;
+            loop {
+                let Some(c) = (at <= len).then(|| scanner.candidate_at(text, at)).flatten() else {
+                    at = at.max(limit);
+                    break;
+                };
+                if c.start == c.end && Some(c.end) == state.last_end {
+                    match text.get(at..).and_then(|r| r.chars().next()) {
+                        Some(ch) => {
+                            at += ch.len_utf8();
+                            continue;
+                        }
+                        None => {
+                            at = len;
+                            break;
+                        }
+                    }
+                }
+                if !last && c.start >= limit {
+                    at = at.max(limit);
+                    break;
+                }
+                if !last && c.end >= len {
+                    // It relies on the end of the text so far (a `` there, a
+                    // greedy run cut short): more text may change it. Hold the
+                    // scan here; the caller must not finalize past it.
+                    break;
+                }
+                at = c.end;
+                state.last_end = Some(c.end);
+                if let Some((s, e)) = c.hit {
+                    self.pending.push(scanner.raw(s, e));
+                }
+            }
+            state.resume = at;
+        }
+        // Every scanner has seen all candidates starting before `frontier`.
+        let frontier = if last { usize::MAX } else { self.states.iter().map(|s| s.resume).min().unwrap_or(limit) };
+        let (ready, rest): (Vec<RawMatch>, Vec<RawMatch>) =
+            std::mem::take(&mut self.pending).into_iter().partition(|m| m.start < frontier);
+        self.pending = rest;
+        merge(ready, &mut self.last_kept_end, &mut self.kept);
+    }
+
+    /// Every final match starting before this byte offset is in [`Self::kept`].
+    pub(crate) fn frontier(&self) -> usize {
+        self.states.iter().map(|s| s.resume).min().unwrap_or(usize::MAX)
+    }
+
+    /// The smallest byte offset any future step can look at.
+    pub(crate) fn horizon(&self) -> usize {
+        let resume = self.states.iter().map(|s| s.resume).min().unwrap_or(usize::MAX);
+        let pending = self.pending.iter().map(|m| m.start).min().unwrap_or(usize::MAX);
+        let kept = self.kept.first().map_or(usize::MAX, |m| m.start);
+        resume.min(pending).min(kept)
+    }
+
+    /// Shifts every offset down by `by` bytes, after the caller dropped that
+    /// much text from the front.
+    pub(crate) fn shift(&mut self, by: usize) {
+        for s in &mut self.states {
+            s.resume -= by;
+            s.last_end = s.last_end.and_then(|e| e.checked_sub(by));
+        }
+        for m in self.pending.iter_mut().chain(self.kept.iter_mut()) {
+            m.start -= by;
+            m.end -= by;
+        }
+        self.last_kept_end = self.last_kept_end.saturating_sub(by);
+    }
+}
+
+/// Finds all non-overlapping sensitive spans, in order. Byte offsets.
+fn find(text: &str, spec: &Spec<'_>) -> Result<Vec<RawMatch>, BlockError> {
+    Ok(CompiledSpec::compile(spec)?.find_all(text))
 }
 
 /// Detects sensitive spans.
@@ -320,7 +559,7 @@ pub fn check_replacement(replacement: &str) -> Result<(), BlockError> {
     Ok(())
 }
 
-fn render_replacement(replacement: &str, label: &str, matched: &str, out: &mut String) {
+pub(crate) fn render_replacement(replacement: &str, label: &str, matched: &str, out: &mut String) {
     let mut rest = replacement;
     while let Some(i) = rest.find(['{', '}']) {
         out.push_str(&rest[..i]);
