@@ -36,6 +36,31 @@ detectInjection('1 OR 1=1').map((f) => f.label);
 Errors are thrown as `Error` objects whose `code` property is beacon's stable
 error code (e.g. `json.unterminated_string`).
 
+## Streaming
+
+Parse, redact and detect tool calls over a stream as it arrives, in linear time.
+Chunks may be strings or UTF-8 bytes (`Uint8Array`, e.g. `fetch().body`), split
+anywhere — even inside a character:
+
+```js
+import { init, streamJson, streamRedact, StreamParser } from 'llm-beacon';
+
+await init();
+
+const res = await fetch(url);
+for await (const item of streamJson(res.body)) handle(item); // each array element as it settles
+
+let safe = '';
+for await (const piece of streamRedact(['my email is al', 'ice@example.com now'])) safe += piece;
+// 'my email is [REDACTED:email] now' (a split secret is never emitted)
+
+const parser = new StreamParser();
+parser.feed('{"total": 3, "items": [1').value; // { total: 3, items: [1] }
+```
+
+`streamToolCalls` / `StreamToolCalls` emit each tool call once it has fully
+parsed. Same results as the Python `stream_*` functions, byte for byte.
+
 ## Vercel AI SDK
 
 A duck-typed adapter (no dependency on `ai`) normalizes Vercel AI SDK results and
@@ -63,7 +88,8 @@ schema violations carry the offending value as `.raw`.
 `parseToolCall`, `parseToolCalls`, `validateSchema`, `schemaErrors`,
 `normalize`, `hashContent`, `cacheKey`, `redact`, `detectPii`, `template`,
 `templateVariables`, `extractCitations`, `detectInjection`, `scanArguments`,
-`retryClassify`, `retryBackoffMs`. Full TypeScript types are bundled. The
+`retryClassify`, `retryBackoffMs`; streaming: `StreamParser`, `StreamRedactor`,
+`StreamToolCalls`, `streamJson`, `streamRedact`, `streamToolCalls`. Full TypeScript types are bundled. The
 Vercel AI SDK adapter is at `llm-beacon/vercel`.
 
 ## License
