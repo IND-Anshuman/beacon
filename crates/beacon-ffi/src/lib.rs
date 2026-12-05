@@ -86,9 +86,7 @@ unsafe fn as_str<'a>(ptr: *const c_char) -> Result<&'a str, BlockError> {
         return Err(ffi_err("ffi.null_argument", "a required argument was NULL"));
     }
     // SAFETY: the caller upholds the contract above.
-    unsafe { CStr::from_ptr(ptr) }
-        .to_str()
-        .map_err(|_| ffi_err("ffi.invalid_utf8", "argument was not valid UTF-8"))
+    unsafe { CStr::from_ptr(ptr) }.to_str().map_err(|_| ffi_err("ffi.invalid_utf8", "argument was not valid UTF-8"))
 }
 
 fn finish(result: Result<String, BlockError>) -> *mut c_char {
@@ -477,6 +475,316 @@ pub unsafe extern "C" fn beacon_scan_arguments(arguments_json: *const c_char, po
     })
 }
 
+// ------------------------------------------------------------------ streaming
+//
+// The three streaming engines as opaque handles: `*_new` returns a handle (or
+// NULL on error), `*_feed` / `*_close` return a fresh string like every other
+// function, and `*_free` releases the handle. A handle is not thread-safe: use
+// it from one thread at a time. Chunks are NUL-terminated UTF-8, but a chunk
+// may end in the middle of a multi-byte character: the incomplete bytes are
+// carried over to the next chunk, so splitting a byte stream anywhere is fine.
+
+/// Joins raw chunks into whole UTF-8 text, carrying an incomplete trailing
+/// sequence over to the next chunk.
+#[derive(Default)]
+struct Utf8Carry {
+    pending: Vec<u8>,
+}
+
+impl Utf8Carry {
+    fn push(&mut self, bytes: &[u8]) -> Result<String, BlockError> {
+        let mut joined = std::mem::take(&mut self.pending);
+        let before = joined.len();
+        joined.extend_from_slice(bytes);
+        match std::str::from_utf8(&joined) {
+            Ok(_) => Ok(String::from_utf8(joined).unwrap_or_default()),
+            Err(e) if e.error_len().is_none() => {
+                let tail = joined.split_off(e.valid_up_to());
+                self.pending = tail;
+                Ok(String::from_utf8(joined).unwrap_or_default())
+            }
+            Err(_) => {
+                joined.truncate(before); // leave the state as it was
+                self.pending = joined;
+                Err(ffi_err("ffi.invalid_utf8", "chunk was not valid UTF-8"))
+            }
+        }
+    }
+
+    fn finish(&self) -> Result<(), BlockError> {
+        if self.pending.is_empty() {
+            Ok(())
+        } else {
+            Err(ffi_err("ffi.invalid_utf8", "the stream ended inside a UTF-8 sequence"))
+        }
+    }
+}
+
+/// # Safety
+/// `ptr` must be `NULL` or a valid NUL-terminated C string.
+unsafe fn as_bytes<'a>(ptr: *const c_char) -> Result<&'a [u8], BlockError> {
+    if ptr.is_null() {
+        return Err(ffi_err("ffi.null_argument", "a required argument was NULL"));
+    }
+    // SAFETY: the caller upholds the contract above.
+    Ok(unsafe { CStr::from_ptr(ptr) }.to_bytes())
+}
+
+/// # Safety
+/// `handle` must be `NULL` or a live handle of type `T` from this crate, not
+/// used concurrently from another thread.
+unsafe fn handle_mut<'a, T>(handle: *mut T) -> Result<&'a mut T, BlockError> {
+    // SAFETY: the caller upholds the contract above.
+    unsafe { handle.as_mut() }.ok_or_else(|| ffi_err("ffi.null_argument", "the stream handle was NULL"))
+}
+
+/// Build a handle, catching panics; NULL (with the last error set) on failure.
+fn new_handle<T, F: FnOnce() -> Result<T, BlockError>>(f: F) -> *mut T {
+    LAST_ERROR.with(|cell| *cell.borrow_mut() = None);
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(Ok(value)) => Box::into_raw(Box::new(value)),
+        Ok(Err(e)) => {
+            set_last_error(e.code, &e.message);
+            ptr::null_mut()
+        }
+        Err(_) => {
+            set_last_error("ffi.panic", "a panic was caught at the FFI boundary");
+            ptr::null_mut()
+        }
+    }
+}
+
+/// # Safety
+/// `handle` must be `NULL` or a handle of type `T` from this crate, not already
+/// freed.
+unsafe fn free_handle<T>(handle: *mut T) {
+    if !handle.is_null() {
+        // SAFETY: `handle` was produced by `Box::into_raw` in `new_handle`.
+        drop(unsafe { Box::from_raw(handle) });
+    }
+}
+
+/// Incremental JSON stream handle (opaque to C).
+pub struct BeaconJsonStream {
+    inner: beacon_core::stream::JsonStream,
+    carry: Utf8Carry,
+}
+
+/// New incremental JSON stream. Free it with [`beacon_json_stream_free`].
+#[unsafe(no_mangle)]
+pub extern "C" fn beacon_json_stream_new() -> *mut BeaconJsonStream {
+    new_handle(|| Ok(BeaconJsonStream { inner: beacon_core::stream::JsonStream::new(), carry: Utf8Carry::default() }))
+}
+
+/// Append `chunk`; returns `{complete, consumed, committed, buffered}` (a
+/// committed object member is `[key, value]`). `buffered` is the byte count to
+/// pass to [`beacon_json_stream_value_at`] for this update's value.
+///
+/// # Safety
+/// `stream` must be `NULL` or a live handle; `chunk` `NULL` or a valid
+/// NUL-terminated C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn beacon_json_stream_feed(stream: *mut BeaconJsonStream, chunk: *const c_char) -> *mut c_char {
+    let stream = unsafe { handle_mut(stream) };
+    let chunk = unsafe { as_bytes(chunk) };
+    run(move || {
+        let stream = stream?;
+        let chunk = chunk?;
+        if stream.inner.is_closed() {
+            return Ok(stream.inner.feed("")?.into_value().to_json()); // raises stream.closed
+        }
+        let text = stream.carry.push(chunk)?;
+        Ok(stream.inner.feed(&text)?.into_value().to_json())
+    })
+}
+
+/// End the stream and flush the remaining items; same shape as feed.
+/// Idempotent. Fails (and stays open) if the stream ended mid-character.
+///
+/// # Safety
+/// `stream` must be `NULL` or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn beacon_json_stream_close(stream: *mut BeaconJsonStream) -> *mut c_char {
+    let stream = unsafe { handle_mut(stream) };
+    run(move || {
+        let stream = stream?;
+        stream.carry.finish()?;
+        Ok(stream.inner.close().into_value().to_json())
+    })
+}
+
+/// The best value at an update: `parse_partial` of the first `buffered` bytes
+/// (the `buffered` field of a feed/close result), as JSON text.
+///
+/// # Safety
+/// `stream` must be `NULL` or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn beacon_json_stream_value_at(stream: *mut BeaconJsonStream, buffered: usize) -> *mut c_char {
+    let stream = unsafe { handle_mut(stream) };
+    run(move || Ok(stream?.inner.value_at(buffered).to_json()))
+}
+
+/// Free a JSON stream handle. `NULL` is a no-op.
+///
+/// # Safety
+/// `stream` must be `NULL` or a handle from [`beacon_json_stream_new`], not
+/// already freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn beacon_json_stream_free(stream: *mut BeaconJsonStream) {
+    unsafe { free_handle(stream) }
+}
+
+/// Streaming redaction handle (opaque to C).
+pub struct BeaconRedactStream {
+    inner: beacon_core::stream::RedactStream,
+    carry: Utf8Carry,
+}
+
+/// New streaming redactor, or `NULL` on a bad policy, replacement or
+/// `max_secret_len` (0). Free it with [`beacon_redact_stream_free`].
+///
+/// # Safety
+/// Both pointers must be `NULL` or valid NUL-terminated C strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn beacon_redact_stream_new(
+    policy: *const c_char,
+    replacement: *const c_char,
+    max_secret_len: usize,
+) -> *mut BeaconRedactStream {
+    let policy = unsafe { as_str(policy) };
+    let replacement = unsafe { as_str(replacement) };
+    new_handle(move || {
+        let spec = policy_spec(policy?)?;
+        let inner = beacon_core::stream::RedactStream::new(&spec, replacement?, max_secret_len)?;
+        Ok(BeaconRedactStream { inner, carry: Utf8Carry::default() })
+    })
+}
+
+/// Append `chunk`; returns the newly finalized redacted text (often "").
+///
+/// # Safety
+/// `stream` must be `NULL` or a live handle; `chunk` `NULL` or a valid
+/// NUL-terminated C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn beacon_redact_stream_feed(
+    stream: *mut BeaconRedactStream,
+    chunk: *const c_char,
+) -> *mut c_char {
+    let stream = unsafe { handle_mut(stream) };
+    let chunk = unsafe { as_bytes(chunk) };
+    run(move || {
+        let stream = stream?;
+        let chunk = chunk?;
+        if stream.inner.is_closed() {
+            return stream.inner.feed(""); // raises stream.closed
+        }
+        let text = stream.carry.push(chunk)?;
+        stream.inner.feed(&text)
+    })
+}
+
+/// End the stream and return the redacted remainder. Idempotent. Fails (and
+/// stays open) if the stream ended mid-character.
+///
+/// # Safety
+/// `stream` must be `NULL` or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn beacon_redact_stream_close(stream: *mut BeaconRedactStream) -> *mut c_char {
+    let stream = unsafe { handle_mut(stream) };
+    run(move || {
+        let stream = stream?;
+        stream.carry.finish()?;
+        Ok(stream.inner.close())
+    })
+}
+
+/// Free a redaction stream handle. `NULL` is a no-op.
+///
+/// # Safety
+/// `stream` must be `NULL` or a handle from [`beacon_redact_stream_new`], not
+/// already freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn beacon_redact_stream_free(stream: *mut BeaconRedactStream) {
+    unsafe { free_handle(stream) }
+}
+
+/// Streaming tool-call detection handle (opaque to C).
+pub struct BeaconToolCallStream {
+    inner: beacon_core::stream::ToolCallStream,
+    include_format: bool,
+    carry: Utf8Carry,
+}
+
+impl BeaconToolCallStream {
+    fn calls_json(&self, calls: Vec<ToolCall>) -> String {
+        Value::Array(calls.into_iter().map(|c| call_value(c, self.include_format)).collect()).to_json()
+    }
+}
+
+/// New streaming tool-call detector. Free it with
+/// [`beacon_tool_call_stream_free`].
+#[unsafe(no_mangle)]
+pub extern "C" fn beacon_tool_call_stream_new(include_format: c_int) -> *mut BeaconToolCallStream {
+    new_handle(|| {
+        Ok(BeaconToolCallStream {
+            inner: beacon_core::stream::ToolCallStream::new(),
+            include_format: include_format != 0,
+            carry: Utf8Carry::default(),
+        })
+    })
+}
+
+/// Append `chunk`; returns the newly complete calls, `[ {name, arguments[,
+/// format]} ]` (often `[]`).
+///
+/// # Safety
+/// `stream` must be `NULL` or a live handle; `chunk` `NULL` or a valid
+/// NUL-terminated C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn beacon_tool_call_stream_feed(
+    stream: *mut BeaconToolCallStream,
+    chunk: *const c_char,
+) -> *mut c_char {
+    let stream = unsafe { handle_mut(stream) };
+    let chunk = unsafe { as_bytes(chunk) };
+    run(move || {
+        let stream = stream?;
+        let chunk = chunk?;
+        if stream.inner.is_closed() {
+            stream.inner.feed("")?; // raises stream.closed
+        }
+        let text = stream.carry.push(chunk)?;
+        let calls = stream.inner.feed(&text)?;
+        Ok(stream.calls_json(calls))
+    })
+}
+
+/// End the stream and return any final complete calls. Idempotent. Fails (and
+/// stays open) if the stream ended mid-character.
+///
+/// # Safety
+/// `stream` must be `NULL` or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn beacon_tool_call_stream_close(stream: *mut BeaconToolCallStream) -> *mut c_char {
+    let stream = unsafe { handle_mut(stream) };
+    run(move || {
+        let stream = stream?;
+        stream.carry.finish()?;
+        let calls = stream.inner.close();
+        Ok(stream.calls_json(calls))
+    })
+}
+
+/// Free a tool-call stream handle. `NULL` is a no-op.
+///
+/// # Safety
+/// `stream` must be `NULL` or a handle from [`beacon_tool_call_stream_new`],
+/// not already freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn beacon_tool_call_stream_free(stream: *mut BeaconToolCallStream) {
+    unsafe { free_handle(stream) }
+}
+
 // ------------------------------------------------------------------ tests
 
 #[cfg(test)]
@@ -527,16 +835,19 @@ mod tests {
         let a = unsafe { beacon_hash_content(c("{\"a\": 1, \"b\": 2}").as_ptr(), 16) };
         let b = unsafe { beacon_hash_content(c("{\"b\": 2, \"a\": 1}").as_ptr(), 16) };
         assert_eq!(take(a).unwrap(), take(b).unwrap()); // key order irrelevant
-        let norm = unsafe {
-            beacon_normalize(c("Hello   World\n\n").as_ptr(), c("NFKC").as_ptr(), 0, 0, 1, 1, 1, 0, 1)
-        };
+        let norm =
+            unsafe { beacon_normalize(c("Hello   World\n\n").as_ptr(), c("NFKC").as_ptr(), 0, 0, 1, 1, 1, 0, 1) };
         assert_eq!(take(norm).unwrap(), "Hello World");
     }
 
     #[test]
     fn redact_and_tool_calls() {
         let r = unsafe {
-            beacon_redact(c("Email alice@example.com now").as_ptr(), c("default").as_ptr(), c("[REDACTED:{label}]").as_ptr())
+            beacon_redact(
+                c("Email alice@example.com now").as_ptr(),
+                c("default").as_ptr(),
+                c("[REDACTED:{label}]").as_ptr(),
+            )
         };
         assert_eq!(take(r).unwrap(), "Email [REDACTED:email] now");
         let t = unsafe { beacon_parse_tool_calls(c("search(query=\"rust\", limit=5)").as_ptr(), 0) };
@@ -567,5 +878,134 @@ mod tests {
         let ok = unsafe { beacon_template_variables(c("{a} {b}").as_ptr()) };
         assert!(take(ok).is_ok());
         assert!(beacon_last_error_code().is_null()); // cleared on the next call
+    }
+
+    // ----------------------------------------------------------- streaming
+
+    fn feed_bytes(s: *mut BeaconJsonStream, bytes: &[u8]) -> Result<String, String> {
+        let chunk = CString::new(bytes).unwrap();
+        take(unsafe { beacon_json_stream_feed(s, chunk.as_ptr()) })
+    }
+
+    #[test]
+    fn json_stream_commits_items_and_values() {
+        let s = beacon_json_stream_new();
+        let u = take(unsafe { beacon_json_stream_feed(s, c("[1, {\"a\": \"x").as_ptr()) }).unwrap();
+        assert_eq!(u, "{\"complete\": false, \"consumed\": 12, \"committed\": [1], \"buffered\": 12}");
+        let v = take(unsafe { beacon_json_stream_value_at(s, 12) }).unwrap();
+        assert_eq!(v, "[1, {\"a\": \"x\"}]");
+        let u = take(unsafe { beacon_json_stream_feed(s, c("yz\"}, 3]").as_ptr()) }).unwrap();
+        assert!(u.contains("\"complete\": true") && u.contains("\"committed\": [{\"a\": \"xyz\"}, 3]"), "{u}");
+        let closed = take(unsafe { beacon_json_stream_close(s) }).unwrap();
+        assert!(closed.contains("\"committed\": []"), "{closed}");
+        // feeding a closed stream is an error with a stable code
+        assert_eq!(take(unsafe { beacon_json_stream_feed(s, c("x").as_ptr()) }).unwrap_err(), "stream.closed");
+        unsafe { beacon_json_stream_free(s) };
+    }
+
+    #[test]
+    fn json_stream_members_are_key_value_pairs() {
+        let s = beacon_json_stream_new();
+        let u = take(unsafe { beacon_json_stream_feed(s, c("{\"a\": 1, \"b\": [2]}").as_ptr()) }).unwrap();
+        assert!(u.contains("\"committed\": [[\"a\", 1], [\"b\", [2]]]"), "{u}");
+        unsafe { beacon_json_stream_free(s) };
+    }
+
+    #[test]
+    fn a_chunk_may_split_a_utf8_character() {
+        let text = "[\"h\u{e9}llo \u{1f30d}\", \"\u{4e16}\"]".as_bytes();
+        for cut in 0..=text.len() {
+            let s = beacon_json_stream_new();
+            let mut committed = String::new();
+            for part in [&text[..cut], &text[cut..]] {
+                let u = feed_bytes(s, part).unwrap();
+                committed.push_str(&u);
+            }
+            let close = take(unsafe { beacon_json_stream_close(s) }).unwrap();
+            let all = format!("{committed}{close}");
+            assert!(all.contains("\"h\u{e9}llo \u{1f30d}\"") && all.contains("\"\u{4e16}\""), "cut {cut}: {all}");
+            unsafe { beacon_json_stream_free(s) };
+        }
+    }
+
+    #[test]
+    fn invalid_utf8_and_mid_character_close_are_errors() {
+        let s = beacon_json_stream_new();
+        assert_eq!(feed_bytes(s, b"[\"\xff").unwrap_err(), "ffi.invalid_utf8");
+        // the bad chunk changed nothing; a split character is held, not an error
+        assert!(feed_bytes(s, b"[\"\xe2\x82").is_ok());
+        assert_eq!(take(unsafe { beacon_json_stream_close(s) }).unwrap_err(), "ffi.invalid_utf8");
+        let u = feed_bytes(s, b"\xac\"]").unwrap(); // still open
+        assert_eq!(u, "{\"complete\": true, \"consumed\": 5, \"committed\": [\"\u{20ac}\"], \"buffered\": 7}");
+        assert!(take(unsafe { beacon_json_stream_close(s) }).is_ok());
+        unsafe { beacon_json_stream_free(s) };
+    }
+
+    #[test]
+    fn null_stream_handles_are_errors_and_free_is_safe() {
+        let out = unsafe { beacon_json_stream_feed(ptr::null_mut(), c("1").as_ptr()) };
+        assert_eq!(take(out).unwrap_err(), "ffi.null_argument");
+        assert_eq!(take(unsafe { beacon_redact_stream_close(ptr::null_mut()) }).unwrap_err(), "ffi.null_argument");
+        let s = beacon_tool_call_stream_new(0);
+        assert_eq!(take(unsafe { beacon_tool_call_stream_feed(s, ptr::null()) }).unwrap_err(), "ffi.null_argument");
+        unsafe {
+            beacon_tool_call_stream_free(s);
+            beacon_json_stream_free(ptr::null_mut());
+            beacon_redact_stream_free(ptr::null_mut());
+            beacon_tool_call_stream_free(ptr::null_mut());
+        }
+    }
+
+    #[test]
+    fn redact_stream_equals_batch_for_every_split() {
+        let text = "mail al\u{e9}ce@example.com or call 555-123-4567, ssn 123-45-6789 \u{1f30d} done";
+        let policy = c("default");
+        let replacement = c("[REDACTED:{label}]");
+        let batch = take(unsafe { beacon_redact(c(text).as_ptr(), policy.as_ptr(), replacement.as_ptr()) }).unwrap();
+        let bytes = text.as_bytes();
+        for cut in 0..=bytes.len() {
+            let s = unsafe { beacon_redact_stream_new(policy.as_ptr(), replacement.as_ptr(), 24) };
+            assert!(!s.is_null());
+            let mut out = String::new();
+            for part in [&bytes[..cut], &bytes[cut..]] {
+                let chunk = CString::new(part).unwrap();
+                out.push_str(&take(unsafe { beacon_redact_stream_feed(s, chunk.as_ptr()) }).unwrap());
+            }
+            out.push_str(&take(unsafe { beacon_redact_stream_close(s) }).unwrap());
+            assert_eq!(take(unsafe { beacon_redact_stream_close(s) }).unwrap(), ""); // idempotent
+            assert_eq!(out, batch, "cut {cut}");
+            unsafe { beacon_redact_stream_free(s) };
+        }
+    }
+
+    #[test]
+    fn redact_stream_rejects_bad_options() {
+        let ok = c("[REDACTED:{label}]");
+        let s = unsafe { beacon_redact_stream_new(c("bogus").as_ptr(), ok.as_ptr(), 16) };
+        assert!(s.is_null());
+        assert!(!beacon_last_error_code().is_null());
+        let s = unsafe { beacon_redact_stream_new(c("default").as_ptr(), ok.as_ptr(), 0) };
+        assert!(s.is_null());
+        let code = unsafe { CStr::from_ptr(beacon_last_error_code()) }.to_str().unwrap().to_owned();
+        assert_eq!(code, "stream.invalid_max_secret_len");
+    }
+
+    #[test]
+    fn tool_call_stream_emits_each_call_once() {
+        let s = beacon_tool_call_stream_new(1);
+        let mut got = Vec::new();
+        for chunk in ["search(query=\"ru", "st\", limit=5) then pi", "ng()"] {
+            got.push(take(unsafe { beacon_tool_call_stream_feed(s, c(chunk).as_ptr()) }).unwrap());
+        }
+        got.push(take(unsafe { beacon_tool_call_stream_close(s) }).unwrap());
+        let batch =
+            take(unsafe { beacon_parse_tool_calls(c("search(query=\"rust\", limit=5) then ping()").as_ptr(), 1) })
+                .unwrap();
+        assert_eq!(got[0], "[]");
+        let joined: Vec<&str> =
+            got.iter().map(|g| g.trim_start_matches('[').trim_end_matches(']')).filter(|g| !g.is_empty()).collect();
+        assert_eq!(format!("[{}]", joined.join(", ")), batch);
+        assert_eq!(take(unsafe { beacon_tool_call_stream_feed(s, c("x").as_ptr()) }).unwrap_err(), "stream.closed");
+        unsafe { beacon_tool_call_stream_free(s) };
     }
 }

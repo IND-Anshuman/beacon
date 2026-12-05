@@ -77,6 +77,52 @@ char *beacon_detect_injection(const char *text, const char *policy);
 /* arguments JSON text -> [ {label, severity, start, end, text, path} ]. */
 char *beacon_scan_arguments(const char *arguments_json, const char *policy);
 
+/* ---------------------------------------------------------------- streaming
+ *
+ * The streaming engines as opaque handles. *_new returns a handle (NULL on
+ * error); *_feed and *_close return a fresh string like every function above
+ * (free it with beacon_string_free); *_free releases the handle (NULL is a
+ * no-op). Each step costs time proportional to the new chunk, so a stream is
+ * linear. A handle is NOT thread-safe: use it from one thread at a time.
+ *
+ * A chunk is NUL-terminated UTF-8 that may END INSIDE a multi-byte character:
+ * the incomplete bytes are held until the next chunk, so a byte stream can be
+ * split anywhere. Invalid UTF-8 fails with "ffi.invalid_utf8" and changes
+ * nothing. Closing while a character is incomplete fails the same way and
+ * leaves the stream open. Feeding after close fails with "stream.closed".
+ * close is idempotent.
+ */
+typedef struct BeaconJsonStream BeaconJsonStream;
+typedef struct BeaconRedactStream BeaconRedactStream;
+typedef struct BeaconToolCallStream BeaconToolCallStream;
+
+/* Incremental JSON. feed/close -> {complete, consumed, committed, buffered}:
+ * committed holds the top-level items that settled in this step, each once, in
+ * order (an object member is [key, value]); complete/consumed equal
+ * beacon_parse_partial of the whole buffer. Pass `buffered` (bytes) to
+ * beacon_json_stream_value_at for the best value at that step. */
+BeaconJsonStream *beacon_json_stream_new(void);
+char *beacon_json_stream_feed(BeaconJsonStream *stream, const char *chunk);
+char *beacon_json_stream_close(BeaconJsonStream *stream);
+char *beacon_json_stream_value_at(BeaconJsonStream *stream, size_t buffered);
+void beacon_json_stream_free(BeaconJsonStream *stream);
+
+/* Streaming redaction. feed/close -> the newly finalized redacted text (often
+ * ""). The concatenation of every result equals beacon_redact of the whole
+ * text, for any chunking, while no match is longer than max_secret_len code
+ * points (>= 1; 1024 is a good default). */
+BeaconRedactStream *beacon_redact_stream_new(const char *policy, const char *replacement, size_t max_secret_len);
+char *beacon_redact_stream_feed(BeaconRedactStream *stream, const char *chunk);
+char *beacon_redact_stream_close(BeaconRedactStream *stream);
+void beacon_redact_stream_free(BeaconRedactStream *stream);
+
+/* Streaming tool calls. feed/close -> [ {name, arguments[, format]} ]: each
+ * call once it has fully parsed, in text order. */
+BeaconToolCallStream *beacon_tool_call_stream_new(int include_format);
+char *beacon_tool_call_stream_feed(BeaconToolCallStream *stream, const char *chunk);
+char *beacon_tool_call_stream_close(BeaconToolCallStream *stream);
+void beacon_tool_call_stream_free(BeaconToolCallStream *stream);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif
