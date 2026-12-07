@@ -1,10 +1,10 @@
 {
   "report": "beacon cross-language determinism",
-  "generated_at_utc": "2026-11-16T07:30:32Z",
-  "core_version": "1.0.0",
+  "generated_at_utc": "2026-12-05T12:44:20Z",
+  "core_version": "1.1.0",
   "unicode_version": "18.0.0",
   "corpus_format": "v1",
-  "cases": 29,
+  "cases": 70,
   "blocks_covered": [
     "cacheKey",
     "detectInjection",
@@ -19,6 +19,9 @@
     "repairJson",
     "scanArguments",
     "schemaErrors",
+    "streamJson",
+    "streamRedact",
+    "streamToolCalls",
     "template",
     "templateVariables"
   ],
@@ -28,18 +31,26 @@
     {
       "language": "python",
       "package": "llm-beacon",
-      "version": "1.0.0",
-      "matched": 29,
-      "total": 29,
+      "version": "1.1.0",
+      "matched": 70,
+      "total": 70,
       "byte_identical": true
     },
     {
       "language": "javascript",
       "package": "llm-beacon (wasm)",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "runtime": "v24.22.1",
-      "matched": 29,
-      "total": 29,
+      "matched": 70,
+      "total": 70,
+      "byte_identical": true
+    },
+    {
+      "language": "c-abi",
+      "package": "beacon-ffi",
+      "version": "1.1.0",
+      "matched": 70,
+      "total": 70,
       "byte_identical": true
     }
   ],

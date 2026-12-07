@@ -12,9 +12,10 @@ beacon's promise is a **determinism contract**: the same input gives byte-identi
 A language-neutral **golden corpus** (`tests/conformance/corpus.json`) freezes the canonical output string for a set of cases — one or more per block. Every binding has a runner that asserts its output is **byte-identical to the same golden**:
 
 - the **Python** package (the PyO3 wheels), checked with no Node required;
-- the **JavaScript/WASM** package (`llm-beacon` on npm), run through `tests/js/parity_runner.mjs`.
+- the **JavaScript/WASM** package (`llm-beacon` on npm), run through `tests/js/parity_runner.mjs`;
+- the **C ABI** (`beacon-ffi`), run both from Rust (`cargo test -p beacon-ffi`) and from the report via `ctypes`.
 
-Both the Python wheels and the wasm are the *same* `beacon-core` Rust, so matching the one golden proves they agree with each other **and** pins the exact bytes — a regression in either language fails the suite. The corpus is regenerated deliberately (like a snapshot) and any change is recorded in the changelog.
+All three are the *same* `beacon-core` Rust, so matching the one golden proves they agree with each other **and** pins the exact bytes — a regression in any binding fails the suite. The corpus is regenerated deliberately (like a snapshot) and any change is recorded in the changelog.
 
 ```bash
 python tests/conformance/generate.py   # rebuild the golden from the Python package
@@ -28,15 +29,16 @@ The report (`tests/conformance/determinism-report.json`) records what was tested
 
 | Binding | Package | Cases byte-identical |
 | --- | --- | --- |
-| Python | `llm-beacon` (PyO3 wheels) | **29 / 29** |
-| JavaScript | `llm-beacon` (wasm) | **29 / 29** |
+| Python | `llm-beacon` (PyO3 wheels) | **70 / 70** |
+| JavaScript | `llm-beacon` (wasm) | **70 / 70** |
+| C ABI | `beacon-ffi` | **70 / 70** |
 
-**29 cases across 15 blocks** — `extract_json`, `repair_json`, `parse_partial`, `parse_tool_calls`, `schema_errors`, `normalize`, `hash_content`, `cache_key`, `redact`, `detect_pii`, `template`, `template_variables`, `extract_citations`, `detect_injection`, `scan_arguments` — all **byte-identical** across Python and JavaScript. The report also captures the core version, Unicode version, platform and runtime versions of the run.
+**70 cases across 18 operations** — `extract_json`, `repair_json`, `parse_partial`, `parse_tool_calls`, `schema_errors`, `normalize`, `hash_content`, `cache_key`, `redact`, `detect_pii`, `template`, `template_variables`, `extract_citations`, `detect_injection`, `scan_arguments`, and the three streaming engines (`stream_json`, `stream_redact`, `stream_tool_calls`: the full per-chunk transcript, with chunks split mid-value and mid-character) — all **byte-identical** across Python, JavaScript and the C ABI. The corpus deliberately stresses the cross-language divergence-prone surface: float and scientific-notation formatting, big integers, Unicode normalization, and draft-2020-12 schema keywords. The report also captures the core version, Unicode version, platform and runtime versions of the run.
 
 <Aside type="note">
-The corpus covers the blocks that exist in `beacon-core` and therefore in every binding. Python-only surfaces built *on top* of the core — the provenance ledger, the streaming engine, the async `aio` wrappers — are specified to reproduce the same hashes/values (their algorithms ride on `hash_content` / `parse_partial`), and gain their own binding runners as those bindings land.
+The corpus covers the blocks that exist in `beacon-core` and therefore in every binding. Python-only surfaces built *on top* of the core — the provenance ledger and the async `aio` wrappers — are specified to reproduce the same hashes/values (their algorithms ride on `hash_content` / `parse_partial`), and gain their own binding runners as those bindings land.
 </Aside>
 
 <Aside type="tip">
-Adding a binding (Go, a JVM package, a C ABI) means adding one runner that feeds it the corpus and compares to the golden — no new expectations to write. That is the point: the corpus is the contract. The **`beacon-ffi`** crate already exposes a stable C ABI over `beacon-core` (byte-identical by construction); native bindings and a C conformance runner build on it next.
+Adding a binding means adding one runner that feeds it the corpus and compares to the golden — no new expectations to write. That is the point: the corpus is the contract. The **`beacon-ffi`** C ABI is already validated this way; Go and JVM bindings layer on top of it and are validated the same moment they exist.
 </Aside>
