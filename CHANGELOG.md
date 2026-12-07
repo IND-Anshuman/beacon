@@ -25,32 +25,58 @@ assigned by the maintainer; suggested minor bump, e.g. `1.2.0`.)
   lives in `Ledger.meta`, outside the hashed content. Records what the
   deterministic boundary did — not an evaluation of the model.
 - **Streaming engine** — `StreamParser` (and the `stream_json` /
-  `beacon.aio.stream_json` generators) drive `parse_partial` incrementally over
+  `beacon.aio.stream_json` generators) run `parse_partial` incrementally over
   a growing stream, emitting committed top-level items (array elements, object
   members, or a final scalar) the moment each settles. The headline property is
   **chunk-boundary invariance** — the same bytes, split any way, yield the same
   items and final value — fuzz-tested over arbitrary JSON. New public types:
-  `StreamParser`, `StreamUpdate`.
+  `StreamParser`, `StreamUpdate`. Implemented in `beacon-core` (`beacon_core::stream`)
+  as a byte-level scanner, so a stream costs **linear** time: a 174 KB array fed
+  8 bytes at a time takes 40 ms (a re-parse-per-chunk design took 63 s).
+  Every update is differentially tested against re-parsing the whole buffer.
+  `StreamUpdate.value` is computed when first read.
 - **Streaming redaction** — `StreamRedactor` / `stream_redact` /
   `beacon.aio.stream_redact` redact a text stream so that a secret is never
   emitted across a chunk boundary; the concatenated output equals `redact` of
-  the whole text, for any split (fuzz-tested). Holds secrets up to
-  `max_secret_len` (default 1024) across a boundary.
+  the whole text, for any split, whenever no match is longer than
+  `max_secret_len` (default 1024) — fuzz-tested against batch `redact`. Each
+  detector resumes its scan where it left off (no re-scanning), text is released
+  in steps of about `max_secret_len` characters, and options are validated when
+  the redactor is created. 100 KB in 16-character chunks: 5 ms.
 - **Streaming tool-call detection** — `StreamToolCalls` / `stream_tool_calls` /
   `beacon.aio.stream_tool_calls` emit each tool call (any recognized format) the
   moment it finishes parsing; the yielded calls equal `parse_tool_calls` of the
-  whole text, in order, for any chunking (fuzz-tested).
+  whole text, in order, for any chunking (fuzz-tested). The buffer is re-read
+  only when a chunk contains a character that can close a call (`)`, `}`, `]`,
+  `>`) and at close.
+- **Streaming in JavaScript and the C ABI**:
+  - npm `llm-beacon` gains `StreamParser`, `StreamRedactor` and
+    `StreamToolCalls`, plus async `streamJson`, `streamRedact` and
+    `streamToolCalls`. They accept any iterable or async iterable (such as a
+    `ReadableStream`) of strings or UTF-8 bytes. Bytes may split a character
+    anywhere.
+  - `beacon-ffi` gains opaque handles: `beacon_json_stream_*`,
+    `beacon_redact_stream_*` and `beacon_tool_call_stream_*`. A chunk may end
+    mid-character. Declarations are in `beacon.h`.
+  - The conformance corpus adds nine streaming transcripts (70 cases). All
+    three bindings are byte-identical.
+- **Fixed:** a JSON stream no longer emits the last item twice when trailing
+  garbage follows a complete value (`[1, 2]` then ` x`). Objects with
+  duplicate keys are documented as the one exception to chunk-boundary
+  invariance.
 - **Cross-language conformance** — a single language-neutral golden corpus
-  (`tests/conformance/corpus.json`, 29 cases across 15 blocks) that the Python
+  (`tests/conformance/corpus.json`, 70 cases across 15 blocks and the three streaming engines) that the Python
   wheels *and* the JavaScript/wasm package are both asserted byte-identical
   against, plus a reproducible determinism report
   (`tests/conformance/report.py`) and a docs page. Regenerate the golden
   deliberately with `python tests/conformance/generate.py`.
 - **`beacon-ffi` crate** — a stable C ABI over `beacon-core` (all 15
   cross-language blocks), the FFI foundation for native bindings (Go, JVM, C).
-  Returns beacon's canonical JSON text, byte-identical to the other bindings;
-  thread-local error codes, a `beacon.h` header, and Rust-tested marshalling.
-  Builds to a `cdylib`/`staticlib`.
+  Returns beacon's canonical JSON text, byte-identical to the other bindings
+  (proven: it runs the shared golden corpus and is a third binding in the
+  determinism report — python/javascript/c-abi all 61/61). Thread-local error
+  codes, a `beacon.h` header, Rust-tested marshalling; builds to a
+  `cdylib`/`staticlib`.
 - **Error diagnostics** — `BeaconError.explain()` (deterministic cause/fix/
   context), `.details()` (structured dict), and `beacon.explain_code(code)`.
 - **CLI** — `beacon doctor` (versions + pinned data versions), `beacon explain
