@@ -33,6 +33,7 @@ name = "beacon-ffi"
 version = "1.1.0"
 dependencies = [
  "beacon-core",
+ "serde_json",
 ]
 
 [[package]]
