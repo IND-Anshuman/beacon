@@ -1,6 +1,6 @@
 {
   "format": "v1",
-  "core_version": "1.0.0",
+  "core_version": "1.1.0",
   "cases": [
     {
       "id": "extract.inline",
@@ -286,6 +286,430 @@
         "default"
       ],
       "expected": "[{\"label\": \"path_traversal\", \"severity\": \"high\", \"start\": 0, \"end\": 6, \"text\": \"../../\", \"path\": \"/q\"}, {\"label\": \"shell_metacharacters\", \"severity\": \"medium\", \"start\": 0, \"end\": 11, \"text\": \"$(rm -rf /)\", \"path\": \"/opts/c\"}]"
+    },
+    {
+      "id": "hash.floats",
+      "fn": "hashContent",
+      "args": [
+        "[0.1, 0.2, 0.3]",
+        16
+      ],
+      "expected": "e178e9ca8d599370"
+    },
+    {
+      "id": "hash.sci",
+      "fn": "hashContent",
+      "args": [
+        "[1e100, 2.5e-10, -0.0, 1.0]",
+        32
+      ],
+      "expected": "398040a76526dd6cb4a0cf3714b0ba9c"
+    },
+    {
+      "id": "hash.irrational",
+      "fn": "hashContent",
+      "args": [
+        "{\"pi\": 3.141592653589793, \"e\": 2.718281828459045}",
+        16
+      ],
+      "expected": "127211a41726c3d9"
+    },
+    {
+      "id": "hash.bigint",
+      "fn": "hashContent",
+      "args": [
+        "[123456789012345678901234567890, -98765432109876543210]",
+        32
+      ],
+      "expected": "d0884fd382e6742398b437bcdb9237ce"
+    },
+    {
+      "id": "hash.nested",
+      "fn": "hashContent",
+      "args": [
+        "{\"a\": [1, {\"b\": [2, 3]}], \"c\": null, \"d\": true}",
+        16
+      ],
+      "expected": "cc5dd19c5e975dde"
+    },
+    {
+      "id": "hash.unicode",
+      "fn": "hashContent",
+      "args": [
+        "{\"msg\": \"héllo 世界 🌍\"}",
+        16
+      ],
+      "expected": "313c095549282279"
+    },
+    {
+      "id": "partial.float",
+      "fn": "parsePartial",
+      "args": [
+        "{\"x\": 1.5, \"y\": -2.5e3, \"z\": 0.0001"
+      ],
+      "expected": "{\"value\": {\"x\": 1.5, \"y\": -2500.0, \"z\": 0.0001}, \"complete\": false, \"consumed\": 35}"
+    },
+    {
+      "id": "partial.unicode",
+      "fn": "parsePartial",
+      "args": [
+        "{\"msg\": \"héllo wörld 🌍"
+      ],
+      "expected": "{\"value\": {\"msg\": \"héllo wörld 🌍\"}, \"complete\": false, \"consumed\": 22}"
+    },
+    {
+      "id": "partial.deepnest",
+      "fn": "parsePartial",
+      "args": [
+        "[1, [2, [3, [4"
+      ],
+      "expected": "{\"value\": [1, [2, [3, [4]]]], \"complete\": false, \"consumed\": 14}"
+    },
+    {
+      "id": "repair.smartquote",
+      "fn": "repairJson",
+      "args": [
+        "{“key”: “value”}"
+      ],
+      "expected": "{\"value\": {\"key\": \"value\"}, \"repairs\": [{\"kind\": \"smart_quotes\", \"at\": 1, \"detail\": \"converted smart quotes to double quotes\"}, {\"kind\": \"smart_quotes\", \"at\": 8, \"detail\": \"converted smart quotes to double quotes\"}], \"incomplete\": false}"
+    },
+    {
+      "id": "repair.comment",
+      "fn": "repairJson",
+      "args": [
+        "{\"a\": 1 /* note */, \"b\": 2}"
+      ],
+      "expected": "{\"value\": {\"a\": 1, \"b\": 2}, \"repairs\": [{\"kind\": \"comment\", \"at\": 8, \"detail\": \"removed /* */ block comment\"}], \"incomplete\": false}"
+    },
+    {
+      "id": "repair.nan",
+      "fn": "repairJson",
+      "args": [
+        "{\"x\": NaN, \"y\": Infinity, \"z\": -Infinity}"
+      ],
+      "expected": "{\"value\": {\"x\": null, \"y\": null, \"z\": null}, \"repairs\": [{\"kind\": \"nan_infinity\", \"at\": 6, \"detail\": \"replaced NaN with null\"}, {\"kind\": \"nan_infinity\", \"at\": 16, \"detail\": \"replaced Infinity with null\"}, {\"kind\": \"nan_infinity\", \"at\": 31, \"detail\": \"replaced Infinity with null\"}], \"incomplete\": false}"
+    },
+    {
+      "id": "repair.pyliteral",
+      "fn": "repairJson",
+      "args": [
+        "{\"a\": True, \"b\": False, \"c\": None}"
+      ],
+      "expected": "{\"value\": {\"a\": true, \"b\": false, \"c\": null}, \"repairs\": [{\"kind\": \"python_literals\", \"at\": 6, \"detail\": \"replaced Python literal True with true\"}, {\"kind\": \"python_literals\", \"at\": 17, \"detail\": \"replaced Python literal False with false\"}, {\"kind\": \"python_literals\", \"at\": 29, \"detail\": \"replaced Python literal None with null\"}], \"incomplete\": false}"
+    },
+    {
+      "id": "repair.dupkey",
+      "fn": "repairJson",
+      "args": [
+        "{\"a\": 1, \"a\": 2}"
+      ],
+      "expected": "{\"value\": {\"a\": 2}, \"repairs\": [{\"kind\": \"duplicate_keys\", \"at\": 9, \"detail\": \"kept the last value for duplicate key \\\"a\\\"\"}], \"incomplete\": false}"
+    },
+    {
+      "id": "extract.last",
+      "fn": "extractJson",
+      "args": [
+        "{\"a\": 1} then {\"b\": 2}",
+        "last",
+        "object",
+        true
+      ],
+      "expected": "{\"b\": 2}"
+    },
+    {
+      "id": "extract.largest",
+      "fn": "extractJson",
+      "args": [
+        "{\"a\": 1} {\"b\": 2, \"c\": 3}",
+        "largest",
+        "object",
+        true
+      ],
+      "expected": "{\"b\": 2, \"c\": 3}"
+    },
+    {
+      "id": "schema.nested",
+      "fn": "schemaErrors",
+      "args": [
+        "{\"user\": {\"age\": \"x\"}}",
+        "{\"type\": \"object\", \"properties\": {\"user\": {\"type\": \"object\", \"properties\": {\"age\": {\"type\": \"integer\"}}, \"required\": [\"age\"]}}}"
+      ],
+      "expected": "[{\"path\": \"/user/age\", \"keyword\": \"type\", \"message\": \"expected type \\\"integer\\\", got \\\"string\\\"\"}]"
+    },
+    {
+      "id": "schema.array",
+      "fn": "schemaErrors",
+      "args": [
+        "[1, \"two\", 3]",
+        "{\"type\": \"array\", \"items\": {\"type\": \"integer\"}}"
+      ],
+      "expected": "[{\"path\": \"/1\", \"keyword\": \"type\", \"message\": \"expected type \\\"integer\\\", got \\\"string\\\"\"}]"
+    },
+    {
+      "id": "schema.enum",
+      "fn": "schemaErrors",
+      "args": [
+        "\"maybe\"",
+        "{\"enum\": [\"yes\", \"no\"]}"
+      ],
+      "expected": "[{\"path\": \"\", \"keyword\": \"enum\", \"message\": \"\\\"maybe\\\" is not one of [\\\"yes\\\", \\\"no\\\"]\"}]"
+    },
+    {
+      "id": "schema.unevaluated",
+      "fn": "schemaErrors",
+      "args": [
+        "{\"a\": 1, \"b\": 2}",
+        "{\"type\": \"object\", \"properties\": {\"a\": {\"type\": \"integer\"}}, \"unevaluatedProperties\": false}"
+      ],
+      "expected": "[{\"path\": \"\", \"keyword\": \"unevaluatedProperties\", \"message\": \"unevaluated property \\\"b\\\" is not allowed\"}]"
+    },
+    {
+      "id": "tool.hermes",
+      "fn": "parseToolCalls",
+      "args": [
+        "<tool_call>{\"name\": \"search\", \"arguments\": {\"q\": \"x\"}}</tool_call>",
+        true
+      ],
+      "expected": "[{\"name\": \"search\", \"arguments\": {\"q\": \"x\"}, \"format\": \"hermes\"}]"
+    },
+    {
+      "id": "tool.multi",
+      "fn": "parseToolCalls",
+      "args": [
+        "get(a=1) set(b=2)",
+        false
+      ],
+      "expected": "[{\"name\": \"get\", \"arguments\": {\"a\": 1}}, {\"name\": \"set\", \"arguments\": {\"b\": 2}}]"
+    },
+    {
+      "id": "cite.footnotes",
+      "fn": "extractCitations",
+      "args": [
+        "See [^note1] and [^ref].",
+        "[\"footnote\"]"
+      ],
+      "expected": "[{\"kind\": \"footnote\", \"ref\": \"note1\", \"start\": 4, \"end\": 12, \"text\": \"[^note1]\"}, {\"kind\": \"footnote\", \"ref\": \"ref\", \"start\": 17, \"end\": 23, \"text\": \"[^ref]\"}]"
+    },
+    {
+      "id": "cite.urls",
+      "fn": "extractCitations",
+      "args": [
+        "Visit https://example.com/path?q=1 and http://x.io.",
+        "[\"url\"]"
+      ],
+      "expected": "[{\"kind\": \"url\", \"ref\": \"https://example.com/path?q=1\", \"start\": 6, \"end\": 34, \"text\": \"https://example.com/path?q=1\"}, {\"kind\": \"url\", \"ref\": \"http://x.io\", \"start\": 39, \"end\": 50, \"text\": \"http://x.io\"}]"
+    },
+    {
+      "id": "pii.strict_ip",
+      "fn": "detectPii",
+      "args": [
+        "server at 192.168.1.1 and 10.0.0.255",
+        "strict"
+      ],
+      "expected": "[{\"label\": \"ipv4\", \"start\": 10, \"end\": 21, \"text\": \"192.168.1.1\"}, {\"label\": \"ipv4\", \"start\": 26, \"end\": 36, \"text\": \"10.0.0.255\"}]"
+    },
+    {
+      "id": "inj.pathtraversal",
+      "fn": "detectInjection",
+      "args": [
+        "open ../../../etc/passwd please",
+        "default"
+      ],
+      "expected": "[{\"label\": \"path_traversal\", \"severity\": \"high\", \"start\": 5, \"end\": 14, \"text\": \"../../../\", \"path\": \"\"}]"
+    },
+    {
+      "id": "norm.combining",
+      "fn": "normalize",
+      "args": [
+        "café é",
+        "NFC",
+        false,
+        false,
+        true,
+        true,
+        true,
+        false,
+        true
+      ],
+      "expected": "café é"
+    },
+    {
+      "id": "norm.zerowidth",
+      "fn": "normalize",
+      "args": [
+        "in​vis‌ible",
+        "NFKC",
+        false,
+        false,
+        true,
+        true,
+        true,
+        false,
+        true
+      ],
+      "expected": "invis‌ible"
+    },
+    {
+      "id": "norm.emoji",
+      "fn": "normalize",
+      "args": [
+        "hi 🌍   there",
+        null,
+        false,
+        false,
+        true,
+        true,
+        true,
+        false,
+        true
+      ],
+      "expected": "hi 🌍 there"
+    },
+    {
+      "id": "tmpl.escape_raw",
+      "fn": "template",
+      "args": [
+        "name: {n} raw: {r!raw}",
+        "{\"n\": \"<b>\", \"r\": \"<i>\"}",
+        "xml",
+        true
+      ],
+      "expected": "name: &lt;b&gt; raw: <i>"
+    },
+    {
+      "id": "tmpl.vars_dedup",
+      "fn": "templateVariables",
+      "args": [
+        "{a} {{lit}} {b!raw} {a}"
+      ],
+      "expected": "[\"a\", \"b\"]"
+    },
+    {
+      "id": "cachekey.order",
+      "fn": "cacheKey",
+      "args": [
+        "[\"sys\", [\"b\", \"a\"]]",
+        32
+      ],
+      "expected": "e871c3e16a24844539b967f17eaaf096"
+    },
+    {
+      "id": "stream.json.array",
+      "fn": "streamJson",
+      "args": [
+        [
+          "[1, {\"a\": \"x",
+          "yz\"}, 3",
+          ".5, \"é",
+          "🌍\", tr",
+          "ue]"
+        ]
+      ],
+      "expected": "[{\"complete\": false, \"consumed\": 12, \"committed\": [1], \"value\": [1, {\"a\": \"x\"}]}, {\"complete\": false, \"consumed\": 19, \"committed\": [{\"a\": \"xyz\"}], \"value\": [1, {\"a\": \"xyz\"}, 3]}, {\"complete\": false, \"consumed\": 25, \"committed\": [3.5], \"value\": [1, {\"a\": \"xyz\"}, 3.5, \"é\"]}, {\"complete\": false, \"consumed\": 31, \"committed\": [], \"value\": [1, {\"a\": \"xyz\"}, 3.5, \"é🌍\"]}, {\"complete\": true, \"consumed\": 34, \"committed\": [\"é🌍\", true], \"value\": [1, {\"a\": \"xyz\"}, 3.5, \"é🌍\", true]}, {\"complete\": true, \"consumed\": 34, \"committed\": [], \"value\": [1, {\"a\": \"xyz\"}, 3.5, \"é🌍\", true]}]"
+    },
+    {
+      "id": "stream.json.object",
+      "fn": "streamJson",
+      "args": [
+        [
+          "{\"name\": \"Al",
+          "ice\", \"tags\": [\"a\"",
+          ", \"b\"], \"n\": 4",
+          "2}"
+        ]
+      ],
+      "expected": "[{\"complete\": false, \"consumed\": 12, \"committed\": [], \"value\": {\"name\": \"Al\"}}, {\"complete\": false, \"consumed\": 30, \"committed\": [[\"name\", \"Alice\"]], \"value\": {\"name\": \"Alice\", \"tags\": [\"a\"]}}, {\"complete\": false, \"consumed\": 44, \"committed\": [[\"tags\", [\"a\", \"b\"]]], \"value\": {\"name\": \"Alice\", \"tags\": [\"a\", \"b\"], \"n\": 4}}, {\"complete\": true, \"consumed\": 46, \"committed\": [[\"n\", 42]], \"value\": {\"name\": \"Alice\", \"tags\": [\"a\", \"b\"], \"n\": 42}}, {\"complete\": true, \"consumed\": 46, \"committed\": [], \"value\": {\"name\": \"Alice\", \"tags\": [\"a\", \"b\"], \"n\": 42}}]"
+    },
+    {
+      "id": "stream.json.scalar",
+      "fn": "streamJson",
+      "args": [
+        [
+          "  12",
+          "3",
+          " "
+        ]
+      ],
+      "expected": "[{\"complete\": true, \"consumed\": 4, \"committed\": [], \"value\": 12}, {\"complete\": true, \"consumed\": 5, \"committed\": [], \"value\": 123}, {\"complete\": true, \"consumed\": 5, \"committed\": [], \"value\": 123}, {\"complete\": true, \"consumed\": 5, \"committed\": [123], \"value\": 123}]"
+    },
+    {
+      "id": "stream.json.garbage",
+      "fn": "streamJson",
+      "args": [
+        [
+          "[1, 2]",
+          " x"
+        ]
+      ],
+      "expected": "[{\"complete\": true, \"consumed\": 6, \"committed\": [1, 2], \"value\": [1, 2]}, {\"complete\": false, \"consumed\": 6, \"committed\": [], \"value\": [1, 2]}, {\"complete\": false, \"consumed\": 6, \"committed\": [], \"value\": [1, 2]}]"
+    },
+    {
+      "id": "stream.json.truncated",
+      "fn": "streamJson",
+      "args": [
+        [
+          "{\"a\": [1, 2",
+          ", {\"b\": \"unterm"
+        ]
+      ],
+      "expected": "[{\"complete\": false, \"consumed\": 11, \"committed\": [], \"value\": {\"a\": [1, 2]}}, {\"complete\": false, \"consumed\": 26, \"committed\": [], \"value\": {\"a\": [1, 2, {\"b\": \"unterm\"}]}}, {\"complete\": false, \"consumed\": 26, \"committed\": [[\"a\", [1, 2, {\"b\": \"unterm\"}]]], \"value\": {\"a\": [1, 2, {\"b\": \"unterm\"}]}}]"
+    },
+    {
+      "id": "stream.redact.split",
+      "fn": "streamRedact",
+      "args": [
+        [
+          "contact al",
+          "ice@example.com or 555-12",
+          "3-4567 now, ssn 123-45-",
+          "6789 ok"
+        ],
+        "default",
+        "[REDACTED:{label}]",
+        16
+      ],
+      "expected": "[\"\", \"contact [REDACTED:email]\", \" or [REDACTED:phone] \", \"\", \"now, ssn [REDACTED:ssn] ok\"]"
+    },
+    {
+      "id": "stream.redact.hash",
+      "fn": "streamRedact",
+      "args": [
+        [
+          "card 4111 1111 ",
+          "1111 1111 at 10.0.",
+          "0.1 é🌍"
+        ],
+        "strict",
+        "[{label}:{hash}]",
+        1024
+      ],
+      "expected": "[\"\", \"\", \"\", \"card [credit_card:307b2aeb] at [ipv4:8a0a0f45] é🌍\"]"
+    },
+    {
+      "id": "stream.tool.python",
+      "fn": "streamToolCalls",
+      "args": [
+        [
+          "search(query=\"ru",
+          "st (lang)\", limit=5) then pi",
+          "ng()"
+        ],
+        false
+      ],
+      "expected": "[[], [{\"name\": \"search\", \"arguments\": {\"query\": \"rust (lang)\", \"limit\": 5}}], [{\"name\": \"ping\", \"arguments\": {}}], []]"
+    },
+    {
+      "id": "stream.tool.hermes",
+      "fn": "streamToolCalls",
+      "args": [
+        [
+          "<tool_call>{\"name\": \"f\", \"argu",
+          "ments\": {\"x\": 1}}</tool_call>\n<tool_call>{\"name\": \"g\", \"arguments\": {}}",
+          "</tool_call>"
+        ],
+        true
+      ],
+      "expected": "[[], [{\"name\": \"f\", \"arguments\": {\"x\": 1}, \"format\": \"hermes\"}, {\"name\": \"g\", \"arguments\": {}, \"format\": \"hermes\"}], [], []]"
     }
   ]
 }
