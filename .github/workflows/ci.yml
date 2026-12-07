@@ -23,7 +23,9 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install ruff
-      - run: ruff check python tests examples benches
+      - run: ruff check python tests examples benches scripts
+      - name: Release version is identical in every manifest, lockfile and changelog
+        run: python scripts/check_versions.py
 
   rust:
     name: Rust (fmt, clippy, unit tests)
@@ -35,6 +37,10 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
+      # beacon-js and beacon-wasm are excluded from the workspace (own release
+      # profiles), so the workspace-level fmt above does not see them.
+      - run: cargo fmt --check --manifest-path crates/beacon-js/Cargo.toml
+      - run: cargo fmt --check --manifest-path crates/beacon-wasm/Cargo.toml
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo clippy --all-targets --no-default-features -- -D warnings
       - run: cargo test --no-default-features
@@ -116,14 +122,22 @@ jobs:
         run: node crates/beacon-js/build.mjs
       - name: Node ESM smoke test
         run: node crates/beacon-js/test/smoke.mjs
+      - name: Node streaming and Vercel adapter tests
+        run: |
+          node crates/beacon-js/test/streaming.test.mjs
+          node crates/beacon-js/test/vercel.test.mjs
       - name: Build and install the wheel (for the parity corpus)
         shell: bash
         run: |
           python -m pip install --upgrade pip maturin pytest
           maturin build --release --out dist
           python -m pip install dist/*.whl
-      - name: Cross-language parity (byte-identical Python vs JavaScript)
-        run: python -m pytest -p no:cacheprovider tests/test_parity_js.py
+      - name: Cross-language conformance (Python and JavaScript vs the golden corpus)
+        run: python -m pytest -p no:cacheprovider tests/test_conformance.py
+      - name: Build the C ABI (beacon-ffi) shared library
+        run: cargo build -p beacon-ffi --release
+      - name: Determinism gate (python, javascript and c-abi all byte-identical)
+        run: python tests/conformance/report.py --check --require python,javascript,c-abi
 
   integrations:
     name: Framework integrations

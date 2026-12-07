@@ -1,21 +1,70 @@
 name: Release
 
-# Builds abi3 wheels (one per platform covers Python 3.10+) and an sdist, then
-# publishes to PyPI with trusted publishing. No local git tag is needed:
-#   * publish a GitHub Release (the UI creates the tag for you), or
-#   * run this workflow manually from the Actions tab (Run workflow).
+# One release, three registries, one version:
+#   * PyPI      llm-beacon   (abi3 wheels for every platform + sdist)
+#   * npm       llm-beacon   (the WebAssembly/TypeScript build)
+#   * crates.io beacon-core  (the pure-Rust core)
+#
+# Trigger it by publishing a GitHub Release (the UI creates the tag), or run it
+# from the Actions tab. A manual run with "dry_run" ticked builds and verifies
+# everything and publishes nothing.
+#
+# Order: verify -> build every artifact -> publish. Nothing is published unless
+# every artifact for every registry built and passed its checks, so a broken
+# build can't leave the registries on different versions. Each publish job
+# skips a version that is already live, so re-running a partly failed release
+# is safe.
+#
+# All three registries use trusted publishing (OIDC), so no long-lived tokens are
+# stored. One-time setup is described in docs/releasing.md.
 
 on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and verify everything, publish nothing"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
+  verify:
+    name: Versions agree (manifests, lockfiles, changelogs, tag)
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check versions
+        shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [ -n "$TAG" ]; then
+            python scripts/check_versions.py --tag "$TAG"
+          else
+            python scripts/check_versions.py
+          fi
+      - id: version
+        name: Read the release version
+        run: |
+          python -c 'import tomllib; print("version=" + tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])' >> "$GITHUB_OUTPUT"
+
+  # ------------------------------------------------------------------ build
+
   wheels:
     name: Wheels ${{ matrix.platform.target }} (${{ matrix.platform.os }})
+    needs: verify
     runs-on: ${{ matrix.platform.os }}
     strategy:
       fail-fast: false
@@ -43,6 +92,7 @@ jobs:
           path: dist
 
   sdist:
+    needs: verify
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,19 +105,132 @@ jobs:
           name: sdist
           path: dist
 
-  publish:
-    name: Publish to PyPI
-    needs: [wheels, sdist]
+  npm-package:
+    name: npm package (build, smoke test, pack)
+    needs: verify
     runs-on: ubuntu-latest
-    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/beacon-js
+      # Prebuilt wasm-bindgen CLI; version MUST match the `wasm-bindgen` crate
+      # pinned in crates/beacon-js/Cargo.toml (=0.2.130). Same as CI.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build (wasm + bindings)
+        run: node crates/beacon-js/build.mjs
+      - name: Node ESM smoke test
+        run: node crates/beacon-js/test/smoke.mjs
+      - name: Pack the exact tarball that will be published
+        working-directory: crates/beacon-js/pkg
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/dist-npm"
+          npm pack --pack-destination "$GITHUB_WORKSPACE/dist-npm"
+          ls -l "$GITHUB_WORKSPACE/dist-npm"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-package
+          path: dist-npm
+
+  crate-package:
+    name: crates.io package (dry run)
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Package and verify beacon-core
+        run: cargo publish -p beacon-core --dry-run
+
+  # ------------------------------------------------------------------ publish
+
+  publish-pypi:
+    name: Publish to PyPI
+    needs: [verify, wheels, sdist, npm-package, crate-package]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
     environment: pypi
     permissions:
       id-token: write
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: wheels-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           skip-existing: true
+
+  publish-npm:
+    name: Publish to npm
+    needs: [verify, wheels, sdist, npm-package, crate-package]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      id-token: write # npm trusted publishing + provenance
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: npm with trusted publishing support (>= 11.5.1)
+        run: npm install -g npm@^11.5.1
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-package
+          path: dist-npm
+      - name: Publish (skipped if this version is already on npm)
+        env:
+          # Only used if trusted publishing is not configured; may be unset.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ "$(npm view "llm-beacon@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
+            echo "llm-beacon@$VERSION is already on npm; skipping"
+            exit 0
+          fi
+          npm publish "dist-npm/llm-beacon-$VERSION.tgz" --provenance --access public
+
+  publish-crates:
+    name: Publish beacon-core to crates.io
+    needs: [verify, wheels, sdist, npm-package, crate-package]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      id-token: write # crates.io trusted publishing
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - id: existing
+        name: Is this version already on crates.io?
+        run: |
+          status=$(curl -s -o /dev/null -w '%{http_code}' -A "beacon-release-workflow" \
+            "https://crates.io/api/v1/crates/beacon-core/$VERSION")
+          echo "published=$([ "$status" = 200 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - uses: rust-lang/crates-io-auth-action@v1
+        if: steps.existing.outputs.published != 'true'
+        id: auth
+      - name: Publish
+        if: steps.existing.outputs.published != 'true'
+        run: cargo publish -p beacon-core
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
