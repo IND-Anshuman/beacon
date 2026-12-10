@@ -208,7 +208,9 @@ jobs:
             echo "llm-beacon@$VERSION is already on npm; skipping"
             exit 0
           fi
-          npm publish "dist-npm/llm-beacon-$VERSION.tgz" --provenance --access public
+          # The leading ./ matters: without it npm reads "dist-npm/llm-beacon-x.tgz"
+          # as a GitHub "owner/repo" shorthand and tries to git-clone it.
+          npm publish "./dist-npm/llm-beacon-$VERSION.tgz" --provenance --access public
 
   publish-crates:
     name: Publish beacon-core to crates.io
@@ -232,8 +234,16 @@ jobs:
       - uses: rust-lang/crates-io-auth-action@v1
         if: steps.existing.outputs.published != 'true'
         id: auth
+        # If trusted publishing is not configured on crates.io yet, fall back to
+        # the CARGO_REGISTRY_TOKEN secret below instead of failing here.
+        continue-on-error: true
       - name: Publish
         if: steps.existing.outputs.published != 'true'
-        run: cargo publish -p beacon-core
+        run: |
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "::error::No crates.io credentials: configure trusted publishing for beacon-core on crates.io (see docs/releasing.md) or add a CARGO_REGISTRY_TOKEN secret."
+            exit 1
+          fi
+          cargo publish -p beacon-core
         env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}

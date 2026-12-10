@@ -40,6 +40,10 @@ final approval click before anything is uploaded.
 
 If you'd rather use an npm token than trusted publishing, add it as the
 `NPM_TOKEN` secret on the `npm` environment; the workflow falls back to it.
+Likewise for crates.io: a `CARGO_REGISTRY_TOKEN` secret on the `crates-io`
+environment (a crates.io API token with the `publish-update` scope) is used
+when trusted publishing is not configured. Without either, the crates.io job
+fails with "No Trusted Publishing config found for repository".
 
 ## 1. Cut a release
 
