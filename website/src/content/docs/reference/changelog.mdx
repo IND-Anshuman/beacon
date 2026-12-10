@@ -7,7 +7,20 @@ beacon follows semantic versioning, plus the extra rules in the [determinism con
 
 The canonical changelog is [`CHANGELOG.md`](https://github.com/IND-Anshuman/beacon/blob/main/CHANGELOG.md) in the repository; releases are tagged on [GitHub](https://github.com/IND-Anshuman/beacon/releases).
 
-## 1.1.0 · unreleased
+## 2.0.0 · 2026-12-10
+
+v2.0: verifiable runs, streaming, more bindings and cross-language conformance. No existing block output, error code or message changed. This is also the first release to ship the 1.1.0 work below on the registries.
+
+### Added
+
+- **Provenance ledger:** `Pipeline.run_recorded` records a tamper-evident chain of per-block records, and `beacon.verify` checks it offline: chain integrity always, and full reproduction when given the pipeline and inputs.
+- **[Streaming](../../blocks/streaming/):** `StreamParser`, `StreamRedactor` and `StreamToolCalls` (and the `stream_json`, `stream_redact` and `stream_tool_calls` generators) parse, redact and detect tool calls over a stream in linear time, in the Rust core. Streaming redaction never emits a secret across a chunk boundary, and its output equals `redact` of the whole text.
+- **Streaming in JavaScript and C:** the npm package and the `beacon-ffi` C ABI expose the same three engines, byte-identical to Python.
+- **`beacon-ffi`:** a stable C ABI over `beacon-core`, the foundation for Go, JVM and other native bindings.
+- **[Cross-language conformance](../../guarantees/conformance/):** one golden corpus (70 cases) that Python, JavaScript and the C ABI are all asserted byte-identical against, plus a reproducible determinism report.
+- **Diagnostics and CLI:** `BeaconError.explain()`, `beacon doctor` and `beacon explain`.
+
+## 1.1.0 · not released separately (first shipped in 2.0.0)
 
 The Adoption & Launch phase — more framework adapters, problem-shaped docs and a published benchmark. Purely additive: no existing block output, error code or message changed.
 

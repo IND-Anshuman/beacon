@@ -8,11 +8,13 @@ releases never change block output, including error messages.
 Each release lists **Behaviour changes** separately. Those are any
 input whose output differs from the previous release.
 
-## [Unreleased] - v2.0 Pillars A, B, C & D (verifiable + streaming + bindings + conformance)
+## [2.0.0] - 2026-12-10
 
-The first v2.0 pillars, and the developer-experience pass. Purely additive —
-no existing block output, error code or message changed. (Version number to be
-assigned by the maintainer; suggested minor bump, e.g. `1.2.0`.)
+v2.0: verifiable runs, streaming, more bindings and cross-language
+conformance (Pillars A, B, C and D), the linear native streaming engine, and
+the developer-experience pass. No existing block output, error code or message
+changed. This is also the first release to ship the 1.1.0 work below on the
+registries.
 
 ### Added
 
@@ -93,7 +95,7 @@ None. Additive only.
 - Snapshot file format: v1.
 - Ledger format: v1.
 
-## [1.1.0] - unreleased
+## [1.1.0] - not released separately (first shipped in 2.0.0)
 
 The Adoption & Launch phase: more framework adapters, problem-shaped docs and a
 published benchmark. Purely additive — no existing block output, error code or

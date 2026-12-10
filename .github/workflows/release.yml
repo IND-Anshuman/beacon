@@ -73,8 +73,11 @@ jobs:
           - { os: ubuntu-latest, target: x86_64, manylinux: auto }
           - { os: ubuntu-latest, target: aarch64, manylinux: auto }
           - { os: ubuntu-latest, target: x86_64, manylinux: musllinux_1_2 }
-          - { os: macos-latest, target: aarch64 }
-          - { os: macos-latest, target: x86_64 }
+          # Pinned: `macos-latest` resolved to the retired macos-14 image. Both
+          # macOS wheels build on Apple Silicon; x86_64 is cross-compiled (the
+          # wheels are abi3, so no Intel runner or interpreter is needed).
+          - { os: macos-15, target: aarch64 }
+          - { os: macos-15, target: x86_64 }
           - { os: windows-latest, target: x64 }
     steps:
       - uses: actions/checkout@v4
