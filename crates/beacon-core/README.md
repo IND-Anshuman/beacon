@@ -1,7 +1,8 @@
 # beacon-core
 
-Deterministic, tested building blocks for AI pipelines — the pure-Rust core of
-[beacon](https://github.com/IND-Anshuman/beacon).
+Turn messy LLM output into validated, testable data: strict JSON extraction,
+tool-call parsing, JSON Schema validation, redaction and streaming parsers. This
+is the pure-Rust core of [llm-beacon](https://github.com/IND-Anshuman/beacon).
 
 beacon's value is a **determinism contract**: the same input produces
 byte-identical output on every machine, forever — including error messages,

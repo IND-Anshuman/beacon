@@ -2,11 +2,13 @@
 import { Code } from 'astro:components';
 import { url } from '../../site';
 
-const test = `from beacon import extract_json
+const test = `from pathlib import Path
+from beacon import extract_json
 from beacon.snapshots import assert_snapshot
+from app import INTENT                   # your JSON Schema
 
 def test_cancel_intent():
-    raw = load_fixture("cancel.txt")     # a recorded model response
+    raw = Path("tests/fixtures/cancel.txt").read_text()  # recorded response
     result = extract_json(raw, schema=INTENT)
     assert_snapshot("intents/cancel", result, input=raw, schema=INTENT)`;
 

@@ -2,13 +2,34 @@
 
 All integrations are optional. `import beacon` never imports a framework.
 
-| Framework | Install | Module |
-| --- | --- | --- |
-| OpenAI SDK | none (duck-typed) | `beacon.integrations.openai_sdk` |
-| LangChain | `pip install "llm-beacon[langchain]"` | `beacon.integrations.langchain` |
-| LlamaIndex | `pip install "llm-beacon[llamaindex]"` | `beacon.integrations.llamaindex` |
-| Pydantic AI | `pip install "llm-beacon[pydantic-ai]"` (optional) | `beacon.integrations.pydantic_ai` |
-| DSPy | `pip install "llm-beacon[dspy]"` | `beacon.integrations.dspy` |
+| Framework | Extra | Module (`beacon.integrations.…`) | Main API |
+| --- | --- | --- | --- |
+| OpenAI SDK | `[openai]` (optional, duck-typed) | `openai_sdk` | `validated_completion`, `avalidated_completion`, `validated_tool_call` |
+| Anthropic SDK | `[anthropic]` (optional, duck-typed) | `anthropic_sdk` | `validated_completion`, `avalidated_completion`, `validated_tool_call` |
+| Google Gemini | `[gemini]` (optional, duck-typed) | `gemini_sdk` | `validated_completion`, `avalidated_completion`, `validated_tool_call` |
+| LiteLLM | `[litellm]` | `litellm` | `validated_completion`, `avalidated_completion`, `validated_tool_call` |
+| LangChain | `[langchain]` | `langchain` | `BeaconPromptTemplate`, `BeaconJsonOutputParser`, `BeaconCallbackHandler` |
+| LlamaIndex | `[llamaindex]` | `llamaindex` | `BeaconOutputParser` |
+| Pydantic AI | `[pydantic-ai]` (optional, duck-typed) | `pydantic_ai` | `BeaconValidator` |
+| DSPy | `[dspy]` | `dspy` | `BeaconJSONAdapter`, `BeaconValidateSchema` |
+| OpenAI Agents SDK | `[openai-agents]` (optional, duck-typed) | `openai_agents` | `tool_schemas`, `validated_tool_call`, `validated_output` |
+| MCP | `[mcp]` (optional, duck-typed) | `mcp` | `tool_schemas`, `parse_call`, `validate_call`, `result_json` |
+| Haystack | `[haystack]` | `haystack` | `validate_replies` (no extra needed), `output_validator` |
+| CrewAI | `[crewai]` (optional, duck-typed) | `crewai` | `raw_text`, `parse_output` |
+| AutoGen | `[autogen]` (optional, duck-typed) | `autogen` | `validated_tool_call`, `parse_output` |
+| Agno | `[agno]` (optional, duck-typed) | `agno` | `validated_tool_call`, `parse_output` |
+| smolagents | `[smolagents]` (optional, duck-typed) | `smolagents` | `tool_schemas`, `parse_final_answer` |
+| Strands Agents | `[strands]` (optional, duck-typed) | `strands` | `tool_schemas`, `parse_tool_use`, `validated_tool_call`, `result_json` |
+| Semantic Kernel | `[semantic-kernel]` (optional, duck-typed) | `semantic_kernel` | `validated_tool_call`, `result_json` |
+| OpenTelemetry | `[otel]` | `otel` | `traced_run`, `atraced_run` |
+
+Install an extra with `pip install "llm-beacon[langchain]"`. A duck-typed
+integration reads the framework's objects by attribute and never imports the
+framework, so its extra is only needed for the framework itself.
+
+The sections below cover OpenAI, LangChain, LlamaIndex, Pydantic AI and DSPy
+in depth. The others are
+documented in their module docstrings (`help(beacon.integrations.mcp)`).
 
 Tested against: openai 2.x, langchain-core 1.x, llama-index-core 0.14,
 pydantic-ai 2.x, dspy 3.x.

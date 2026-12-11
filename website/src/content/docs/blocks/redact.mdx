@@ -41,6 +41,10 @@ detect_pii(text, *, policy="default", exclude=(), patterns=None, terms=None) -> 
 | `ipv6` | IPv6 addresses | parsed by a real IPv6 parser |
 | `ipv4` | dotted quads 0–255 | |
 
+<Aside type="caution" title="What redact does not detect">
+The detectors match things with a recognisable shape. **Person names, postal addresses, dates of birth and other free-form PII are not detected**, and neither is anything that needs context to recognise, such as a medical condition or an account number with no fixed format. Add the identifiers you know about as `terms` or `patterns`. For names and addresses in free text, use an NER-based tool such as [Microsoft Presidio](https://microsoft.github.io/presidio/) alongside beacon, or before it.
+</Aside>
+
 ### Policies
 
 | Policy | Labels |

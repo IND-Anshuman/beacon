@@ -7,12 +7,20 @@ import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
 Most LLM apps have no tests, because the model's output isn't deterministic. But your code's handling of a **given** output is. Record a model response once and snapshot what your parsing, validation and routing do with it. Every behaviour change then shows up as a diff in code review.
 
-```python
+```python title="tests/test_intents.py"
+from pathlib import Path
 from beacon import extract_json
 from beacon.snapshots import assert_snapshot
 
+FIXTURES = Path(__file__).parent / "fixtures"
+INTENT = {
+    "type": "object",
+    "properties": {"intent": {"type": "string", "enum": ["cancel", "refund", "question"]}},
+    "required": ["intent"],
+}
+
 def test_cancel_intent():
-    raw = load_fixture("cancel.txt")              # a recorded model response
+    raw = (FIXTURES / "cancel.txt").read_text()   # a recorded model response
     assert_snapshot("intents/cancel", extract_json(raw), input=raw, schema=INTENT)
 ```
 

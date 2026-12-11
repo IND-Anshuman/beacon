@@ -1,28 +1,38 @@
-# beacon
+# llm-beacon
 
-> Deterministic, tested building blocks for AI pipelines. Rust core, Python API.
+> Turn messy LLM output into validated, testable data. Strict JSON extraction, tool-call parsing, JSON Schema validation, PII and secret redaction, streaming parsers and snapshot tests. A Rust core with byte-identical Python, JavaScript (WebAssembly) and C bindings.
 
-beacon is the deterministic layer between Python code and an LLM: prompt templating,
-JSON extraction, tool-call parsing, schema validation, text normalization, content
-hashing, PII redaction, retry classification, and snapshot testing. Every block is a
-pure function with the same contract: same input, same output, every time.
+llm-beacon is the layer between application code and an LLM. It extracts JSON from prose and markdown fences (strict RFC 8259, errors carry a position, no silent repair), parses tool calls in the Hermes, Mistral, Llama, XML, OpenAI, Anthropic and Python-call formats, validates against JSON Schema or Pydantic models with stable error messages, redacts emails, phones, cards, SSNs, API keys, JWTs and IPs (not person names or postal addresses), parses JSON and tool calls while a response streams, renders injection-safe prompt templates, classifies retries with deterministic jitter, and snapshot-tests the code around the model. Pipelines can emit a tamper-evident provenance ledger that is verified offline. Every block is a pure function: same input, same output, on every machine and in every language.
 
-Install: pip install llm-beacon  (import name: beacon)
+Python: pip install llm-beacon  (import name: beacon; Python 3.10-3.14, abi3 wheels, no runtime dependencies)
+JavaScript/TypeScript: npm install llm-beacon  (WebAssembly; Node ESM and browsers)
+Rust: cargo add beacon-core
+C ABI: crate beacon-ffi, header crates/beacon-ffi/include/beacon.h
 Docs: https://www.anshumanbuilds.dev/beacon/
 PyPI: https://pypi.org/project/llm-beacon/
+npm: https://www.npmjs.com/package/llm-beacon
+crates.io: https://crates.io/crates/beacon-core
 Source: https://github.com/IND-Anshuman/beacon
 
-## Optional integrations
-pip install "llm-beacon[langchain]" | [llamaindex] | [pydantic-ai] | [dspy] | [openai]
+## Optional integrations (18)
+pip install "llm-beacon[<extra>]" with extra one of: openai, anthropic, gemini, litellm, langchain, llamaindex, pydantic-ai, dspy, openai-agents, mcp, haystack, crewai, autogen, agno, smolagents, strands, semantic-kernel, otel. Modules live under beacon.integrations; most are duck-typed and work without the extra.
+
+## Stability
+Patch releases never change any block output, error code or message. Minor releases only add. No release since 0.1.0 has changed the output of an existing block.
 
 ## Key pages
 - Quickstart: https://www.anshumanbuilds.dev/beacon/getting-started/quickstart/
+- Installation (Python, JS, Rust, C): https://www.anshumanbuilds.dev/beacon/getting-started/installation/
 - Core concepts: https://www.anshumanbuilds.dev/beacon/getting-started/core-concepts/
 - JSON extraction: https://www.anshumanbuilds.dev/beacon/blocks/extract-json/
 - Tool-call parsing: https://www.anshumanbuilds.dev/beacon/blocks/parse-tool-call/
 - Schema validation: https://www.anshumanbuilds.dev/beacon/blocks/validate-schema/
+- Streaming: https://www.anshumanbuilds.dev/beacon/blocks/streaming/
 - PII redaction: https://www.anshumanbuilds.dev/beacon/blocks/redact/
+- Provenance ledger: https://www.anshumanbuilds.dev/beacon/blocks/provenance/
 - Retry classification: https://www.anshumanbuilds.dev/beacon/blocks/retry/
 - Snapshot testing: https://www.anshumanbuilds.dev/beacon/snapshots/overview/
 - Integrations: https://www.anshumanbuilds.dev/beacon/integrations/overview/
+- Determinism contract: https://www.anshumanbuilds.dev/beacon/guarantees/determinism/
+- Cross-language conformance: https://www.anshumanbuilds.dev/beacon/guarantees/conformance/
 - API reference: https://www.anshumanbuilds.dev/beacon/reference/api/

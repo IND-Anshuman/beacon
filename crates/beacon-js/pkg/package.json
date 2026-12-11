@@ -1,7 +1,7 @@
 {
   "name": "llm-beacon",
   "version": "2.0.0",
-  "description": "Deterministic, tested building blocks for AI pipelines — the WebAssembly/TypeScript build of beacon-core. Same input, same output, byte-identical to the Python package.",
+  "description": "Turn messy LLM output into validated, testable data: strict JSON extraction, tool-call parsing, JSON Schema validation, redaction and streaming parsers. WebAssembly build of beacon-core, byte-identical to the Python package.",
   "type": "module",
   "main": "index.mjs",
   "module": "index.mjs",

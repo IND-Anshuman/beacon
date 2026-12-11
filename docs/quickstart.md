@@ -16,7 +16,7 @@ from beacon import template
 prompt = template(
     "Classify the intent of the message as JSON with keys intent and confidence.\n"
     "<message>{message}</message>",
-    message=user_message,
+    message="I want to cancel my subscription",
 )
 ```
 
@@ -38,7 +38,11 @@ INTENT = {
     "required": ["intent", "confidence"],
 }
 
-raw = llm(prompt)                      # any client
+def llm(prompt: str) -> str:
+    # Stand-in for your model call (OpenAI, Anthropic, a local model, ...).
+    return 'Sure! ```json\n{"intent": "cancel", "confidence": 0.93}\n```'
+
+raw = llm(prompt)
 result = extract_json(raw, schema=INTENT)
 ```
 
@@ -59,7 +63,8 @@ except (MalformedOutputError, SchemaValidationError) as err:
     # feeding it back to the model gives the same correction every time.
     result = extract_json(llm(prompt + f"\n\nYour last answer was invalid: {err}"), schema=INTENT)
 
-decision = retry.classify(api_error, attempt=2)   # RetryDecision(action=..., delay_seconds=...)
+decision = retry.classify(429, attempt=2)   # an exception or an HTTP status code
+# RetryDecision(action=..., reason=..., delay_seconds=...)
 ```
 
 ## 5. Snapshot-test it
@@ -71,6 +76,7 @@ Save a real model response to `tests/fixtures/cancel.txt`, then:
 from pathlib import Path
 from beacon import extract_json
 from beacon.snapshots import assert_snapshot
+from app import INTENT   # the schema from step 3
 
 def test_cancel():
     raw = Path(__file__).with_name("fixtures").joinpath("cancel.txt").read_text()

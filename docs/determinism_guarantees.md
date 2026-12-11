@@ -44,11 +44,11 @@ How that is achieved:
 
 ## 3. Stable across versions
 
-* **Patch releases** (0.1.x → 0.1.y) never change the output of any block for
+* **Patch releases** (2.0.x → 2.0.y) never change the output of any block for
   any input, including exception types, codes and messages.
-* **Minor releases** (0.1 → 0.2) may add parameters, error codes, supported
+* **Minor releases** (2.0 → 2.1) may add parameters, error codes, supported
   formats, or detectors, but a call that succeeded before returns the same
-  value, and a snapshot written under 0.X matches under 0.(X+1). Any exception
+  value, and a snapshot written under 2.X matches under 2.(X+1). Any exception
   — e.g. a newly recognised tool-call format turning an error into a success —
   is listed in `CHANGELOG.md` under "Behaviour changes".
 * **Major releases** may change anything, with a migration note.

@@ -1,6 +1,6 @@
 ---
 title: Installation
-description: Install beacon from PyPI, add optional integrations, or build from source.
+description: Install llm-beacon from PyPI, npm or crates.io, use it from C, add optional integrations, or build from source.
 ---
 
 import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -34,7 +34,7 @@ Check it works:
 ```python
 >>> import beacon
 >>> beacon.__version__
-'0.1.0'
+'2.0.0'
 >>> beacon.extract_json('Sure! {"ok": true}')
 {'ok': True}
 ```
@@ -60,6 +60,28 @@ parsePartial('{"intent": "canc').value;
 
 Errors are thrown as `Error` objects whose `code` property is beacon's stable error code.
 
+## Rust
+
+The pure-Rust core is on crates.io as **`beacon-core`**. It has no Python or JavaScript dependency.
+
+```bash
+cargo add beacon-core
+```
+
+```rust
+use beacon_core::extract_json::{extract_required, Kind, Select};
+
+let raw = "Sure! ```json\n{\"intent\": \"cancel\"}\n```";
+let found = extract_required(raw, Select::First, Kind::Any)?;
+println!("{}", found.value.to_json()); // {"intent": "cancel"}
+```
+
+## C and other native languages
+
+`beacon-ffi` is a C ABI over the same core, for Go (cgo), the JVM (JNI or Panama), or any language with a C FFI. Build it with `cargo build -p beacon-ffi --release` and include [`beacon.h`](https://github.com/IND-Anshuman/beacon/blob/main/crates/beacon-ffi/include/beacon.h). Inputs and outputs are UTF-8 strings, structured results are canonical JSON, and errors carry the same stable codes. The [`beacon-ffi` README](https://github.com/IND-Anshuman/beacon/tree/main/crates/beacon-ffi) has the full contract and an example.
+
+The Python, JavaScript and C bindings all wrap this core and produce byte-identical output; the [conformance corpus](../../guarantees/conformance/) checks it on every CI run.
+
 ## Requirements
 
 | | Supported |
@@ -73,13 +95,11 @@ Errors are thrown as `Error` objects whose `code` property is beacon's stable er
 The integrations import their framework lazily, so `import beacon` never pulls in LangChain or anything else. Install the extras you need:
 
 ```bash
-pip install "llm-beacon[openai]"        # OpenAI SDK helpers (optional, the helpers are duck-typed)
-pip install "llm-beacon[langchain]"     # langchain-core
-pip install "llm-beacon[llamaindex]"    # llama-index-core
-pip install "llm-beacon[pydantic-ai]"   # pydantic-ai
-pip install "llm-beacon[dspy]"          # dspy
-pip install "llm-beacon[test]"          # pytest + pyyaml for the test suite
+pip install "llm-beacon[langchain]"     # one extra
+pip install "llm-beacon[openai,mcp]"    # or several
 ```
+
+Extras: `openai`, `anthropic`, `gemini`, `litellm`, `langchain`, `llamaindex`, `pydantic-ai`, `dspy`, `openai-agents`, `mcp`, `haystack`, `crewai`, `autogen`, `agno`, `smolagents`, `strands`, `semantic-kernel`, `otel`, plus `test` (pytest, pyyaml, hypothesis) for the test suite. Most integrations are duck-typed and work without their extra; see [Integrations](../../integrations/overview/).
 
 ## Build from source
 

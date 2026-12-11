@@ -72,7 +72,7 @@ template("Hello {name}", nmae="Ann")
 # retries auth errors too; delays differ on every run,
 # so two logs of the "same" failure never match`,
     beforeNote: 'Retry policy by guesswork; randomness makes runs incomparable.',
-    after: `decision = retry.classify(exc, attempt=n, policy=POLICY)
+    after: `decision = retry.classify(exc, attempt=n)
 # RetryDecision(action=RETRY, reason=RATE_LIMIT,
 #               delay_seconds=1.848, ...)
 # auth / bad-request errors: action=FAIL, no wasted calls.

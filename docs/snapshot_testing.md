@@ -135,12 +135,16 @@ A runnable version is in `examples/08_snapshot_testing_your_app.py`.
 each case under `name/<case>.yaml`, so one call gates a dataset in CI:
 
 ```python
+from pathlib import Path
+from beacon import extract_json
 from beacon.snapshots import assert_golden
+
+FIXTURES = Path(__file__).parent / "fixtures"   # recorded model responses
 
 def test_intents():
     assert_golden("intents", extract_json, {
-        "cancel": load_fixture("cancel.txt"),
-        "refund": load_fixture("refund.txt"),
+        "cancel": (FIXTURES / "cancel.txt").read_text(),
+        "refund": (FIXTURES / "refund.txt").read_text(),
     })
 ```
 

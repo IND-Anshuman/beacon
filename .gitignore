@@ -18,3 +18,6 @@ website/dist/
 website/.astro/
 crates/beacon-wasm/target/
 website/public/beacon.wasm
+
+# Internal planning notes and drafts (kept locally, not published)
+.internal/

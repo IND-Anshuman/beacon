@@ -1,21 +1,36 @@
 ---
 title: Integrations
-description: beacon inside the OpenAI SDK, LangChain, LlamaIndex, Pydantic AI and DSPy.
+description: llm-beacon inside 18 providers and frameworks, from the OpenAI, Anthropic and Gemini SDKs to LangChain, MCP and OpenTelemetry.
 ---
 
 import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 
 All integrations are optional. `import beacon` never imports a framework; each integration module imports its framework only when you use it.
 
-| Framework | Install | Main API |
-| --- | --- | --- |
-| OpenAI SDK | none (duck-typed) | `validated_completion`, `avalidated_completion`, `validated_tool_call` |
-| LangChain | `pip install "llm-beacon[langchain]"` | `BeaconPromptTemplate`, `BeaconJsonOutputParser`, `BeaconCallbackHandler` |
-| LlamaIndex | `pip install "llm-beacon[llamaindex]"` | `BeaconOutputParser` |
-| Pydantic AI | optional | `BeaconValidator` |
-| DSPy | `pip install "llm-beacon[dspy]"` | `BeaconJSONAdapter`, `BeaconValidateSchema` |
+| Framework | Install | Module (`beacon.integrations.…`) | Main API |
+| --- | --- | --- | --- |
+| OpenAI SDK | `[openai]` (optional, duck-typed) | `openai_sdk` | `validated_completion`, `avalidated_completion`, `validated_tool_call` |
+| Anthropic SDK | `[anthropic]` (optional, duck-typed) | `anthropic_sdk` | `validated_completion`, `avalidated_completion`, `validated_tool_call` |
+| Google Gemini | `[gemini]` (optional, duck-typed) | `gemini_sdk` | `validated_completion`, `avalidated_completion`, `validated_tool_call` |
+| LiteLLM | `[litellm]` | `litellm` | `validated_completion`, `avalidated_completion`, `validated_tool_call` |
+| LangChain | `[langchain]` | `langchain` | `BeaconPromptTemplate`, `BeaconJsonOutputParser`, `BeaconCallbackHandler` |
+| LlamaIndex | `[llamaindex]` | `llamaindex` | `BeaconOutputParser` |
+| Pydantic AI | `[pydantic-ai]` (optional) | `pydantic_ai` | `BeaconValidator` |
+| DSPy | `[dspy]` | `dspy` | `BeaconJSONAdapter`, `BeaconValidateSchema` |
+| OpenAI Agents SDK | `[openai-agents]` (optional, duck-typed) | `openai_agents` | `tool_schemas`, `validated_tool_call`, `validated_output` |
+| MCP | `[mcp]` (optional, duck-typed) | `mcp` | `tool_schemas`, `parse_call`, `validate_call`, `result_json` |
+| Haystack | `[haystack]` (only for `output_validator`) | `haystack` | `validate_replies`, `output_validator` |
+| CrewAI | `[crewai]` (optional, duck-typed) | `crewai` | `raw_text`, `parse_output` |
+| AutoGen | `[autogen]` (optional, duck-typed) | `autogen` | `validated_tool_call`, `parse_output` |
+| Agno | `[agno]` (optional, duck-typed) | `agno` | `validated_tool_call`, `parse_output` |
+| smolagents | `[smolagents]` (optional, duck-typed) | `smolagents` | `tool_schemas`, `parse_final_answer` |
+| Strands Agents | `[strands]` (optional, duck-typed) | `strands` | `tool_schemas`, `parse_tool_use`, `validated_tool_call`, `result_json` |
+| Semantic Kernel | `[semantic-kernel]` (optional, duck-typed) | `semantic_kernel` | `validated_tool_call`, `result_json` |
+| OpenTelemetry | `[otel]` | `otel` | `traced_run`, `atraced_run` |
 
-Tested against openai 2.x, langchain-core 1.x, llama-index-core 0.14, pydantic-ai 2.x and dspy 3.x. Every integration has tests with fake clients (always run) and with the real library (run when it's installed).
+Install an extra with `pip install "llm-beacon[langchain]"`. "Duck-typed" means the integration reads the framework's objects by attribute and never imports the framework, so the extra is only needed for the framework itself.
+
+The five integrations below have their own pages. For the rest, the module docstrings document usage (`help(beacon.integrations.mcp)`). Every integration has its own test suite with fake clients, and most also run against the real library when it is installed.
 
 <CardGrid>
   <LinkCard title="OpenAI SDK" href="../openai/" description="Validated completions, sync and async, plus tool calls." />

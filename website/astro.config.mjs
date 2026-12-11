@@ -15,8 +15,8 @@ export default defineConfig({
   trailingSlash: 'always',
   integrations: [
     starlight({
-      title: 'beacon',
-      description: 'Deterministic, tested building blocks for AI pipelines.',
+      title: 'llm-beacon',
+      description: 'Parse, validate, redact and snapshot-test LLM output: strict JSON extraction, tool-call parsing, schema validation, PII and secret redaction, streaming. Python, JavaScript, Rust and C.',
       logo: { src: './src/assets/logo.svg', replacesTitle: false },
       favicon: '/favicon.svg',
       head: [

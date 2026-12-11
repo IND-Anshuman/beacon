@@ -6,7 +6,7 @@ build-backend = "maturin"
 # PyPI distribution name ("beacon" is taken). The import name is still `beacon`.
 name = "llm-beacon"
 version = "2.0.0"
-description = "Deterministic, tested building blocks for AI pipelines: templates, JSON extraction, tool-call parsing, schema validation, redaction, retry classification and snapshot testing."
+description = "Turn messy LLM output into validated, testable data: strict JSON extraction, tool-call parsing, JSON Schema validation, PII and secret redaction, streaming parsers and snapshot tests. Rust core, deterministic, with 18 framework integrations."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

@@ -3,10 +3,23 @@ import { url } from '../../site';
 
 const items = [
   { name: 'OpenAI SDK', api: 'validated_completion()', slug: 'openai', note: 'sync + async, tool calls' },
+  { name: 'Anthropic', api: 'validated_completion()', note: 'Messages API, tool_use blocks' },
+  { name: 'Gemini', api: 'validated_completion()', note: 'google-genai responses' },
+  { name: 'LiteLLM', api: 'validated_completion()', note: '100+ providers, one shape' },
   { name: 'LangChain', api: 'BeaconJsonOutputParser', slug: 'langchain', note: 'parser, prompt, callbacks' },
   { name: 'LlamaIndex', api: 'BeaconOutputParser', slug: 'llamaindex', note: 'query-engine output parsing' },
   { name: 'Pydantic AI', api: 'BeaconValidator', slug: 'pydantic-ai', note: 'ModelRetry with stable feedback' },
   { name: 'DSPy', api: 'BeaconJSONAdapter', slug: 'dspy', note: 'strict adapter + validator' },
+  { name: 'OpenAI Agents', api: 'validated_tool_call()', note: 'tool args and final output' },
+  { name: 'MCP', api: 'validate_call()', note: 'tool schemas, calls, results' },
+  { name: 'Haystack', api: 'output_validator()', note: 'extract + validate replies' },
+  { name: 'CrewAI', api: 'parse_output()', note: 'task and crew output' },
+  { name: 'AutoGen', api: 'validated_tool_call()', note: 'function calls, messages' },
+  { name: 'Agno', api: 'validated_tool_call()', note: 'tool calls, agent output' },
+  { name: 'smolagents', api: 'parse_final_answer()', note: 'tool inputs, final answer' },
+  { name: 'Strands', api: 'validated_tool_call()', note: 'tool specs, tool use, results' },
+  { name: 'Semantic Kernel', api: 'validated_tool_call()', note: 'function calls and results' },
+  { name: 'OpenTelemetry', api: 'traced_run()', note: 'a span per pipeline step' },
 ];
 ---
 
@@ -15,12 +28,12 @@ const items = [
     <div class="section-head center" data-reveal>
       <span class="eyebrow">Integrations</span>
       <h2>Works with the stack <em>you already have.</em></h2>
-      <p>Drop-in parsers and validators for the frameworks you use. Optional, lazily imported, and tested against the real libraries.</p>
+      <p>18 integrations: drop-in parsers and validators for the providers, agent frameworks and tracing you already use. Optional, lazily imported, and each with its own test suite.</p>
     </div>
     <div class="row" data-spotlight>
       {
         items.map((it, i) => (
-          <a class="card item" href={url(`/integrations/${it.slug}/`)} data-reveal style={`--d:${i * 60}ms`}>
+          <a class="card item" href={url(it.slug ? `/integrations/${it.slug}/` : '/integrations/overview/')} data-reveal style={`--d:${i * 60}ms`}>
             <span class="name">{it.name}</span>
             <code>{it.api}</code>
             <span class="note">{it.note}</span>
@@ -34,7 +47,7 @@ const items = [
 <style>
   .row {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 12px;
   }
   @media (max-width: 1000px) {

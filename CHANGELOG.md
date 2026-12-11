@@ -128,7 +128,10 @@ None. This release only adds adapters and documentation.
 - Canonical hash encoding: v1.
 - Snapshot file format: v1.
 
-## [1.0.0] - unreleased
+## [1.0.0] - 2026-11-06
+
+Published to npm and crates.io. On PyPI this code shipped as `0.3.0`; the
+next PyPI release was 2.0.0.
 
 v1.0 takes the core cross-language. The pure-Rust blocks are now a standalone,
 publishable crate, and the same code ships to JavaScript/TypeScript via
@@ -163,7 +166,7 @@ No existing block output, error code or message changed.
 - Canonical hash encoding: v1.
 - Snapshot file format: v1.
 
-## [0.1.0] - unreleased
+## [0.1.0] - 2026-10-26
 
 First release, published on PyPI as `llm-beacon` (import name `beacon`).
 

@@ -46,6 +46,12 @@ const items = [
         ))
       }
     </div>
+    <p class="promise" data-reveal>
+      <strong>Stability promise.</strong> Patch releases never change any output. Minor releases only add: a call that
+      worked keeps returning the same value, and your snapshots keep passing. Major versions mark new surface, not
+      breakage: no release since 0.1.0, including 1.0 and 2.0, has changed the output, error code or message of an
+      existing block.
+    </p>
     <p class="more" data-reveal>
       <a href={url('/guarantees/determinism/')}>Read the full determinism contract →</a>
     </p>
@@ -53,6 +59,20 @@ const items = [
 </section>
 
 <style>
+  .promise {
+    max-width: 46rem;
+    margin: 2.2rem auto 0;
+    padding: 1rem 1.25rem;
+    border: 1px solid color-mix(in srgb, var(--amber) 35%, transparent);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--amber) 6%, transparent);
+    color: var(--text-2);
+    font-size: 0.95rem;
+    line-height: 1.6;
+  }
+  .promise strong {
+    color: var(--text);
+  }
   .guarantees {
     background: linear-gradient(180deg, transparent, var(--bg-2) 30%, var(--bg-2) 70%, transparent);
   }

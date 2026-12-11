@@ -1,7 +1,8 @@
 # llm-beacon
 
-Deterministic, tested building blocks for AI pipelines — the WebAssembly / TypeScript
-build of [beacon](https://github.com/IND-Anshuman/beacon).
+Turn messy LLM output into validated, testable data: strict JSON extraction,
+tool-call parsing, JSON Schema validation, redaction and streaming parsers. This
+is the WebAssembly / TypeScript build of [llm-beacon](https://github.com/IND-Anshuman/beacon).
 
 Every function is the exact same `beacon-core` Rust code the Python package runs,
 compiled to `wasm32`. The same input produces **byte-identical output** in Node,

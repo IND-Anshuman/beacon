@@ -5,7 +5,7 @@ description: What beacon is, the problem it solves, and how it fits next to your
 
 import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
-beacon is the **deterministic layer between your Python code and your LLM**. It gives you building blocks for the work around every model call: prompt templating, JSON extraction, tool-call parsing, schema validation, text normalization, content hashing, PII redaction and retry classification. All of them share one contract: **same input → same output, every time, on every machine.**
+llm-beacon (imported as `beacon`) **turns messy LLM output into validated, testable data**. Models wrap JSON in prose, emit tool calls in half a dozen formats, get cut off mid-object and leak secrets into logs. beacon handles the work around every model call: JSON extraction, tool-call parsing, schema validation, PII and secret redaction, streaming parsers, prompt templating, retry classification and snapshot tests. All of them share one contract: **same input → same output, every time, on every machine**, whether you call them from Python, JavaScript, Rust or C.
 
 ## Why it exists
 

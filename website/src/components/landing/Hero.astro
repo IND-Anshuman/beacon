@@ -1,5 +1,5 @@
 ---
-import { url } from '../../site';
+import { SITE, url } from '../../site';
 
 // Real values: hash_content({"intent": "cancel", "confidence": 0.93}) in Python
 // and in the in-browser WebAssembly build are both this digest.
@@ -14,8 +14,8 @@ const DIGEST = '1f1bc8aeb9db2e0b';
   <div class="container hero-grid">
     <div class="copy">
       <a class="announce" href={url('/reference/changelog/')} data-reveal>
-        <span class="tag">v0.1</span>
-        Rust core · Python 3.10–3.14 · MIT
+        <span class="tag">v{SITE.version}</span>
+        Python · JavaScript · Rust · C · MIT
         <span aria-hidden="true">→</span>
       </a>
       <h1 data-reveal style="--d: 80ms">
@@ -24,9 +24,9 @@ const DIGEST = '1f1bc8aeb9db2e0b';
         <span class="serif lit">Every time.</span>
       </h1>
       <p class="lead" data-reveal style="--d: 160ms">
-        beacon is the deterministic layer between your Python code and your LLM. Templates, JSON extraction, tool-call
-        parsing, schema validation, redaction and retries as pure functions with strict contracts, plus snapshot tests
-        for the parts you control.
+        Models wrap JSON in prose, emit tool calls in half a dozen formats, and leak keys into your logs. llm-beacon turns
+        that into validated data you can test: strict JSON extraction, tool-call parsing, schema validation, PII and
+        secret redaction, streaming and snapshot tests. The same output in Python, JavaScript, Rust and C.
       </p>
       <div class="cta" data-reveal style="--d: 240ms">
         <a class="btn btn-primary" href={url('/getting-started/quickstart/')}>
@@ -46,7 +46,8 @@ const DIGEST = '1f1bc8aeb9db2e0b';
         </button>
       </div>
       <ul class="facts" data-reveal style="--d: 320ms">
-        <li><strong>8</strong> pure blocks</li>
+        <li><strong>4</strong> languages, one core</li>
+        <li><strong>18</strong> framework integrations</li>
         <li><strong>1–10 µs</strong> per call</li>
         <li><strong>0</strong> silent fixes</li>
       </ul>

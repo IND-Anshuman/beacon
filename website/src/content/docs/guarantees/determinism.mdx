@@ -37,8 +37,8 @@ beacon's CI checks this directly. The same 111 golden snapshot files must match 
 
 | Release | What may change |
 | --- | --- |
-| **Patch** (0.1.x → 0.1.y) | Nothing observable: no block output changes for any input, including exception types, codes and messages. |
-| **Minor** (0.1 → 0.2) | New parameters, error codes, formats or detectors. A call that succeeded still returns the same value; a snapshot written under 0.X matches under 0.(X+1). Any exception (such as a newly recognised tool-call format turning an error into a success) is listed under "Behaviour changes" in the changelog. |
+| **Patch** (2.0.x → 2.0.y) | Nothing observable: no block output changes for any input, including exception types, codes and messages. |
+| **Minor** (2.0 → 2.1) | New parameters, error codes, formats or detectors. A call that succeeded still returns the same value; a snapshot written under 2.X matches under 2.(X+1). Any exception (such as a newly recognised tool-call format turning an error into a success) is listed under "Behaviour changes" in the changelog. |
 | **Major** | Anything, with a migration note. |
 
 ## 4. Stable error messages

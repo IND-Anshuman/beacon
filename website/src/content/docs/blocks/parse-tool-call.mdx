@@ -78,4 +78,4 @@ Keyword arguments only, with Python or JSON literals: strings in either quote st
 | `tool_call.duplicate_argument` | `f(q=1, q=2)` |
 | `json.*`, other `tool_call.*` | malformed JSON or call-syntax literals, with position |
 
-Streaming (partial) tool calls are intentionally not supported in v0.1. Parse the complete message.
+`parse_tool_call` expects the complete message. To parse tool calls while a response is still streaming, use [`stream_tool_calls` / `StreamToolCalls`](../streaming/#streaming-tool-calls): it emits each call as soon as its text is complete, and yields the same calls as `parse_tool_calls` on the whole message.
