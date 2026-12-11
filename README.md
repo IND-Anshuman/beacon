@@ -206,6 +206,12 @@ python tests/conformance/report.py       # cross-language conformance report
 python benches/determinism_overhead.py   # per-call overhead
 ```
 
+## Security
+
+Report vulnerabilities privately through GitHub's **Report a vulnerability**
+button, not a public issue. [SECURITY.md](SECURITY.md) covers what's in scope
+and how to verify the provenance of published packages.
+
 ## License
 
 MIT

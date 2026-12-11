@@ -45,6 +45,10 @@ environment (a crates.io API token with the `publish-update` scope) is used
 when trusted publishing is not configured. Without either, the crates.io job
 fails with "No Trusted Publishing config found for repository".
 
+Every action in `.github/workflows/` is pinned to a full commit SHA with the
+version in a trailing comment. Dependabot (`.github/dependabot.yml`) bumps
+both weekly; when adding a step by hand, pin it the same way.
+
 ## 1. Cut a release
 
 1. Choose the version. Set it in `Cargo.toml` (`[workspace.package] version`),

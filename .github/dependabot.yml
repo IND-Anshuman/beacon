@@ -1,0 +1,56 @@
+version: 2
+updates:
+  # Every workflow pins its actions to a commit SHA with the version in a
+  # comment (`uses: owner/action@<sha> # vX.Y.Z`); Dependabot bumps both.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Three separate Cargo workspaces, each with its own Cargo.lock: the main
+  # workspace (core, Python, C ABI) and the two wasm crates.
+  - package-ecosystem: cargo
+    directories:
+      - /
+      - /crates/beacon-js
+      - /crates/beacon-wasm
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps
+    groups:
+      cargo:
+        patterns: ["*"]
+
+  # pyproject.toml only declares lower bounds (`>=`) for the optional
+  # integration extras. As a library we don't raise those floors just because a
+  # newer release exists; "increase-if-necessary" leaves them alone unless a
+  # range would exclude the new version. Security alerts still open their own
+  # PRs regardless of this setting.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    versioning-strategy: increase-if-necessary
+    commit-message:
+      prefix: deps
+    groups:
+      python:
+        patterns: ["*"]
+
+  # The docs site is the only npm project with a lockfile. The published npm
+  # package (crates/beacon-js/pkg) has no dependencies.
+  - package-ecosystem: npm
+    directory: /website
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: docs
+    groups:
+      website:
+        patterns: ["*"]
