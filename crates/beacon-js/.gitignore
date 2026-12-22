@@ -6,4 +6,7 @@ pkg/beacon_js.js
 pkg/beacon_js.d.ts
 pkg/beacon_js_bg.wasm
 pkg/beacon_js_bg.wasm.d.ts
+pkg/THIRD_PARTY_NOTICES
 pkg/.gitignore
+pkg/node_modules/
+pkg/package-lock.json

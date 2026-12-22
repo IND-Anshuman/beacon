@@ -124,6 +124,13 @@ assert.deepEqual(await collect(streamJson(['{"a": 1, "b"', ': [2]}'])), [
   assert.deepEqual(first.value, [1, { a: 'x' }]);
   assert.deepEqual(p.value, [1, { a: 'xyz' }, 3]);
   assert.ok(first instanceof StreamUpdate && Object.isFrozen(first));
+  // Only one copy of the engine classes is loaded: llm-beacon re-exports them
+  // from beacon-stream, so values cross packages with their identity intact.
+  const slim = await import(new URL('../pkg/node_modules/beacon-stream/index.mjs', import.meta.url)); // as `import('beacon-stream')` resolves from pkg/
+  assert.equal(slim.StreamUpdate, StreamUpdate);
+  assert.ok(first instanceof slim.StreamUpdate);
+  assert.equal(slim.StreamParser, StreamParser);
+  assert.equal(slim.StreamToolCalls, StreamToolCalls);
   assert.deepEqual(JSON.parse(JSON.stringify(first)), {
     value: [1, { a: 'x' }],
     complete: false,

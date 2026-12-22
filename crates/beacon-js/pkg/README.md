@@ -90,7 +90,7 @@ schema violations carry the offending value as `.raw`.
 `normalize`, `hashContent`, `cacheKey`, `redact`, `detectPii`, `template`,
 `templateVariables`, `extractCitations`, `detectInjection`, `scanArguments`,
 `retryClassify`, `retryBackoffMs`; streaming: `StreamParser`, `StreamRedactor`,
-`StreamToolCalls`, `streamJson`, `streamRedact`, `streamToolCalls`. Full TypeScript types are bundled. The
+`StreamToolCalls`, `streamJson`, `streamRedact`, `streamToolCalls`, `ToolCallAccumulator`. Full TypeScript types are bundled. The
 Vercel AI SDK adapter is at `llm-beacon/vercel`.
 
 ## License

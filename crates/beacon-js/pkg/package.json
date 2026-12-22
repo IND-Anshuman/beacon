@@ -1,6 +1,6 @@
 {
   "name": "llm-beacon",
-  "version": "2.0.0",
+  "version": "2.2.0",
   "description": "Turn messy LLM output into validated, testable data: strict JSON extraction, tool-call parsing, JSON Schema validation, redaction and streaming parsers. WebAssembly build of beacon-core, byte-identical to the Python package.",
   "type": "module",
   "main": "index.mjs",
@@ -14,6 +14,10 @@
       "types": "./index.d.ts",
       "import": "./index.mjs"
     },
+    "./compat": {
+      "types": "./compat.d.ts",
+      "import": "./compat.mjs"
+    },
     "./vercel": {
       "types": "./vercel.d.ts",
       "import": "./vercel.mjs"
@@ -23,13 +27,16 @@
   "files": [
     "index.mjs",
     "index.d.ts",
+    "compat.mjs",
+    "compat.d.ts",
     "vercel.mjs",
     "vercel.d.ts",
     "beacon_js.js",
     "beacon_js.d.ts",
     "beacon_js_bg.wasm",
     "beacon_js_bg.wasm.d.ts",
-    "README.md"
+    "README.md",
+    "THIRD_PARTY_NOTICES"
   ],
   "sideEffects": [
     "./beacon_js.js"
@@ -50,7 +57,10 @@
     "url": "https://github.com/IND-Anshuman/beacon"
   },
   "homepage": "https://www.anshumanbuilds.dev/beacon/",
+  "dependencies": {
+    "beacon-stream": "2.2.0"
+  },
   "engines": {
-    "node": ">=18"
+    "node": ">=20.19"
   }
 }

@@ -3,7 +3,7 @@
 // wasm-bindgen on PATH (or set WASM_BINDGEN to its path); its version must match
 // the `wasm-bindgen` crate version in Cargo.toml.
 import { execFileSync } from 'node:child_process';
-import { rmSync } from 'node:fs';
+import { copyFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,5 +20,9 @@ execFileSync(wasmBindgen, ['--target', 'web', '--out-dir', pkg, wasm], { cwd: cr
 // the hand-written package files. Remove it; ignoring is handled by
 // crates/beacon-js/.gitignore instead.
 rmSync(join(pkg, '.gitignore'), { force: true });
+
+// The wasm contains the vendored `regress` engine (MIT OR Apache-2.0); ship its
+// licence notice in the tarball. The copy is generated (see .gitignore).
+copyFileSync(join(crate, '..', '..', 'THIRD_PARTY_NOTICES'), join(pkg, 'THIRD_PARTY_NOTICES'));
 
 console.log('built pkg/');

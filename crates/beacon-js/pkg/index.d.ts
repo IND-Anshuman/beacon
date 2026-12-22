@@ -2,47 +2,43 @@
 // Deterministic building blocks for AI pipelines; same input -> same output,
 // byte-identical to the Python package.
 
-export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
-
-export type Select = 'first' | 'last' | 'largest' | 'only';
-export type Kind = 'auto' | 'any' | 'object' | 'array';
+// The engine (extract, repair, partial parsing, tool calls, JSON and tool-call
+// streams) comes from the `beacon-stream` package and is re-exported here.
+import type { Chunk, JsonValue } from 'beacon-stream';
+export type {
+  Chunk,
+  Committed,
+  CompletedCall,
+  Extraction,
+  JsonValue,
+  Kind,
+  PartialCall,
+  PartialResult,
+  Provider,
+  Repair,
+  RepairResult,
+  Select,
+  ToolCall,
+} from 'beacon-stream';
+export {
+  StreamParser,
+  StreamToolCalls,
+  StreamUpdate,
+  ToolCallAccumulator,
+  extractJson,
+  extractJsonDetailed,
+  parsePartial,
+  parseToolCall,
+  parseToolCalls,
+  repairJson,
+  streamJson,
+  streamToolCalls,
+} from 'beacon-stream';
 export type Escape = 'xml' | 'json' | 'none';
 export type Form = 'NFC' | 'NFD' | 'NFKC' | 'NFKD';
 export type RedactPolicy = 'default' | 'strict' | 'secrets' | 'pii' | 'none';
 export type CitationKind = 'numeric' | 'footnote' | 'url';
 export type InjectionPolicy = 'default' | 'none';
-
-export interface Extraction {
-  value: JsonValue;
-  start: number;
-  end: number;
-  source: string;
-  candidates: number;
-}
-
-export interface Repair {
-  kind: string;
-  at: number;
-  detail: string;
-}
-
-export interface RepairResult {
-  value: JsonValue;
-  repairs: Repair[];
-  incomplete: boolean;
-}
-
-export interface PartialResult {
-  value: JsonValue;
-  complete: boolean;
-  consumed: number;
-}
-
-export interface ToolCall {
-  name: string;
-  arguments: Record<string, JsonValue>;
-  format?: string;
-}
 
 export interface SchemaViolation {
   path: string;
@@ -86,17 +82,38 @@ export interface BeaconError extends Error {
   code: string;
 }
 
-/** Load the WebAssembly module once before calling any function. */
+/**
+ * Load the WebAssembly modules once before calling any function: this awaits
+ * `beacon-stream`'s `init()` (which loads its own wasm), then loads the
+ * `llm-beacon` wasm. `input` is the `llm-beacon` wasm only; it is never passed
+ * to `beacon-stream`.
+ */
 export function init(input?: BufferSource | WebAssembly.Module | URL | Request | Response): Promise<unknown>;
 
-export function extractJson(text: string, opts?: { select?: Select; kind?: Kind; required?: boolean }): JsonValue;
-export function extractJsonDetailed(text: string, opts?: { select?: Select; kind?: Kind }): Extraction;
-export function repairJson(text: string): RepairResult;
-export function parsePartial(text: string): PartialResult;
-export function parseToolCall(text: string): ToolCall;
-export function parseToolCalls(text: string, opts?: { includeFormat?: boolean }): ToolCall[];
-export function validateSchema(instance: JsonValue, schema: JsonValue): void;
-export function schemaErrors(instance: JsonValue, schema: JsonValue): SchemaViolation[];
+/**
+ * Validation options. `dialect: 'beacon'` (default) rejects keywords beacon does not implement;
+ * `'2020-12'` treats them as annotations, reads `pattern` as ECMA-262 with a deterministic step
+ * limit, and adds `$anchor` and `unevaluatedItems`. `x-*` keys are annotations in both.
+ * `assertFormats: true` checks `format` (date, time, date-time, email, ipv4, ipv6, uuid, uri,
+ * json-pointer). Any other dialect throws `BeaconError` (`schema.invalid_dialect`).
+ */
+export interface SchemaOptions {
+  dialect?: 'beacon' | '2020-12';
+  assertFormats?: boolean;
+}
+
+/** A schema checked and compiled once, for repeated validation. Throws `BeaconError` (`schema.invalid`) for a bad schema. */
+export class Schema {
+  constructor(schema: JsonValue, opts?: SchemaOptions);
+  /** A copy of the schema this was compiled from. */
+  readonly schema: JsonValue;
+  readonly dialect: 'beacon' | '2020-12';
+  readonly assertFormats: boolean;
+  /** Release the wasm memory early. */
+  free(): void;
+}
+export function validateSchema(instance: JsonValue, schema: JsonValue | Schema, opts?: SchemaOptions): void;
+export function schemaErrors(instance: JsonValue, schema: JsonValue | Schema, opts?: SchemaOptions): SchemaViolation[];
 export function normalize(
   text: string,
   opts?: {
@@ -142,37 +159,6 @@ export function retryBackoffMs(opts: {
 
 // ------------------------------------------------------------------ streaming
 
-/** A chunk of a stream: text, or UTF-8 bytes (which may split a character). */
-export type Chunk = string | Uint8Array;
-
-/** A committed item: an array element / final scalar, or an object member `[key, value]`. */
-export type Committed = JsonValue | [string, JsonValue];
-
-/** The state after one `feed` (or `close`). `value` is computed when first read. */
-export declare class StreamUpdate {
-  private constructor();
-  /** The best value so far: `parsePartial` of the buffer at this update. */
-  readonly value: JsonValue;
-  readonly complete: boolean;
-  /** Code points parsed into `value`. */
-  readonly consumed: number;
-  /** Top-level items that settled in this update, each reported once, in order. */
-  readonly committed: Committed[];
-  toJSON(): { value: JsonValue; complete: boolean; consumed: number; committed: Committed[] };
-}
-
-/** Incremental JSON over a stream; linear in the stream length. */
-export declare class StreamParser {
-  /** Append a chunk. Throws a `BeaconError` with code `stream.closed` after `close()`. */
-  feed(chunk: Chunk): StreamUpdate;
-  /** End the stream and flush the final item. Idempotent. */
-  close(): StreamUpdate;
-  readonly value: JsonValue;
-  readonly complete: boolean;
-  readonly consumed: number;
-  readonly closed: boolean;
-}
-
 /** Streaming redaction: the concatenated output equals `redact(wholeText)`. */
 export declare class StreamRedactor {
   constructor(opts?: { policy?: RedactPolicy; replacement?: string; maxSecretLen?: number });
@@ -183,23 +169,8 @@ export declare class StreamRedactor {
   readonly closed: boolean;
 }
 
-/** Streaming tool-call detection: each call is emitted once it has fully parsed. */
-export declare class StreamToolCalls {
-  constructor(opts?: { includeFormat?: boolean });
-  feed(chunk: Chunk): ToolCall[];
-  close(): ToolCall[];
-  readonly closed: boolean;
-}
-
-/** Yield each committed top-level item from a (sync or async) stream of chunks. */
-export function streamJson(chunks: Iterable<Chunk> | AsyncIterable<Chunk>): AsyncGenerator<Committed, void, undefined>;
 /** Yield safe-to-emit redacted text from a (sync or async) stream of chunks. */
 export function streamRedact(
   chunks: Iterable<Chunk> | AsyncIterable<Chunk>,
   opts?: { policy?: RedactPolicy; replacement?: string; maxSecretLen?: number },
 ): AsyncGenerator<string, void, undefined>;
-/** Yield each tool call from a (sync or async) stream of chunks as it completes. */
-export function streamToolCalls(
-  chunks: Iterable<Chunk> | AsyncIterable<Chunk>,
-  opts?: { includeFormat?: boolean },
-): AsyncGenerator<ToolCall, void, undefined>;

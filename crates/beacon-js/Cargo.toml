@@ -10,8 +10,9 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-# The pure-Rust core only: no PyO3.
-beacon-core = { path = "../beacon-core" }
+# The pure-Rust core only: no PyO3. `blocks` only: the engine lives in the
+# slim `beacon-stream` package that `llm-beacon` depends on.
+beacon-core = { path = "../beacon-core", default-features = false, features = ["blocks", "ecma-regex"] }
 wasm-bindgen = "=0.2.130"
 js-sys = "0.3.77"
 
