@@ -1,0 +1,14 @@
+{"type":"response.created","sequence_number":0,"response":{"id":"resp_68a1f0c2","object":"response","created_at":1734567890,"status":"in_progress","model":"gpt-4.1-2025-04-14","output":[]}}
+{"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_68a1f0c2","object":"response","created_at":1734567890,"status":"in_progress","model":"gpt-4.1-2025-04-14","output":[]}}
+{"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":"fc_68a1f0c3","type":"function_call","status":"in_progress","arguments":"","call_id":"call_Xy12Ab","name":"get_weather"}}
+{"type":"response.function_call_arguments.delta","sequence_number":3,"item_id":"fc_68a1f0c3","output_index":0,"delta":"{\"location\""}
+{"type":"response.function_call_arguments.delta","sequence_number":4,"item_id":"fc_68a1f0c3","output_index":0,"delta":": \"Paris, "}
+{"type":"response.function_call_arguments.delta","sequence_number":5,"item_id":"fc_68a1f0c3","output_index":0,"delta":"France\"}"}
+{"type":"response.function_call_arguments.done","sequence_number":6,"item_id":"fc_68a1f0c3","output_index":0,"arguments":"{\"location\": \"Paris, France\"}"}
+{"type":"response.output_item.done","sequence_number":7,"output_index":0,"item":{"id":"fc_68a1f0c3","type":"function_call","status":"completed","arguments":"{\"location\": \"Paris, France\"}","call_id":"call_Xy12Ab","name":"get_weather"}}
+{"type":"response.output_item.added","sequence_number":8,"output_index":1,"item":{"id":"fc_68a1f0c4","type":"function_call","status":"in_progress","arguments":"","call_id":"call_Pq34Cd","name":"send_email"}}
+{"type":"response.function_call_arguments.delta","sequence_number":9,"item_id":"fc_68a1f0c4","output_index":1,"delta":"{\"to\": [\"bob@example.com\"], "}
+{"type":"response.function_call_arguments.delta","sequence_number":10,"item_id":"fc_68a1f0c4","output_index":1,"delta":"\"subject\": \"Trip\", \"urgent\": false, \"copies\": 2}"}
+{"type":"response.function_call_arguments.done","sequence_number":11,"item_id":"fc_68a1f0c4","output_index":1,"arguments":"{\"to\": [\"bob@example.com\"], \"subject\": \"Trip\", \"urgent\": false, \"copies\": 2}"}
+{"type":"response.output_item.done","sequence_number":12,"output_index":1,"item":{"id":"fc_68a1f0c4","type":"function_call","status":"completed","arguments":"{\"to\": [\"bob@example.com\"], \"subject\": \"Trip\", \"urgent\": false, \"copies\": 2}","call_id":"call_Pq34Cd","name":"send_email"}}
+{"type":"response.completed","sequence_number":13,"response":{"id":"resp_68a1f0c2","object":"response","created_at":1734567890,"status":"completed","model":"gpt-4.1-2025-04-14","usage":{"input_tokens":291,"output_tokens":53,"total_tokens":344}}}
