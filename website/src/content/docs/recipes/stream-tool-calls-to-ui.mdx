@@ -1,0 +1,70 @@
+---
+title: Show tool calls while they stream
+description: Turn OpenAI, Anthropic and Gemini streaming tool-call events into complete calls, and render them while the arguments are still arriving.
+---
+
+## Symptom
+
+You stream a response with tools enabled. Each provider sends a tool call as
+dozens of small events: OpenAI as `delta.tool_calls` fragments, Anthropic as
+`input_json_delta` pieces, Gemini as `functionCall` parts. You want to show the
+call in the UI as it forms, and run it only when its arguments are complete.
+Gluing fragments yourself means one hand-written state machine per provider,
+and calling `json.loads` on half an argument string throws.
+
+## Minimal fix
+
+Push every event into a `ToolCallAccumulator` for that provider. `push` returns
+the calls that event finished. `partial()` shows every call so far, with the
+arguments parsed as far as they go and a `complete` flag.
+
+```python
+from beacon import ToolCallAccumulator
+
+acc = ToolCallAccumulator("anthropic")  # or "openai", "openai_responses", "gemini"
+for event in client.messages.create(..., tools=tools, stream=True):
+    for call in acc.push(event.model_dump()):
+        run_tool(call["name"], call["arguments"])  # complete, parsed JSON
+    ui.show(acc.partial())                         # in-progress calls too
+for call in acc.finish():
+    run_tool(call["name"], call["arguments"])
+```
+
+The other providers differ only in the loop:
+
+```python
+# OpenAI Chat Completions
+for chunk in client.chat.completions.create(..., stream=True):
+    acc.push(chunk.model_dump())
+
+# OpenAI Responses
+for event in client.responses.create(..., stream=True):
+    acc.push(event.model_dump())
+
+# Gemini (google-genai)
+for chunk in client.models.generate_content_stream(...):
+    acc.push(chunk.model_dump())
+```
+
+For Anthropic, iterate the raw events (`stream=True`), not the `.stream()`
+helper, which adds its own derived event types.
+
+## Try it offline
+
+`examples/09_streaming_cookbook.py` replays recorded streams for all four
+providers from `tests/fixtures/provider_streams/` and prints the UI frames a
+user would see, then the calls to run. The test suite runs it, so the recipe
+stays correct.
+
+```bash
+python examples/09_streaming_cookbook.py
+```
+
+## What it does not do
+
+- It does not call the provider or run your tools.
+- Arguments that are not one JSON object when the call completes raise
+  `MalformedOutputError` (code `tool_call.invalid_arguments`). beacon does not
+  guess at broken arguments.
+- `partial()` arguments can change until `complete` is true. Show them, but do
+  not act on them.

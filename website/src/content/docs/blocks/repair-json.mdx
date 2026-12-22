@@ -1,0 +1,60 @@
+---
+title: repair_json
+description: Repair near-JSON into a value plus a complete log of every change, with a documented contract.
+---
+
+`repair_json(text)` accepts the near-JSON models emit and returns the value **plus an ordered log of every change** (`repairs`, each with `kind`, `at` as a code-point offset, and `detail`). It is document-oriented: it repairs the first JSON value in the text and ignores content after it. For JSON inside prose, call `extract_json` first.
+
+| kind | what it fixes |
+| --- | --- |
+| `trailing_comma` | `,` before `}` or `]` |
+| `single_quotes` / `smart_quotes` | `'...'` and curly-quoted strings |
+| `unquoted_keys` | bare identifier keys |
+| `python_literals` | `True` / `False` / `None` |
+| `comment` | `//` and `/* */` comments |
+| `nan_infinity` | `NaN` / `Infinity` become `null` |
+| `control_chars` | literal control characters in strings |
+| `bom` | a leading byte-order mark |
+| `duplicate_keys` | duplicate keys (last value wins) |
+| `leading_zeros` | `007` becomes `7` |
+| `invalid_escape` | unknown or malformed backslash escapes |
+| `missing_comma` / `missing_colon` | a missing `,` or `:` |
+| `number_format` | `1.` with no digit after the point |
+| `truncated` | open containers and strings are closed |
+
+## Repair contract
+
+`repair_json` makes four promises. They hold for every input and are checked by
+property tests and a fuzz target (`repair_contract`). "Repaired text" means the
+canonical JSON of the returned value.
+
+1. **Valid JSON is untouched.** Strict JSON in gives an equal value, an empty
+   `repairs` list and `incomplete == False`.
+2. **Idempotent.** Repairing the repaired text gives the same text and reports
+   no repairs.
+3. **Deterministic.** The same input always gives the same value and the same
+   ordered `repairs`.
+4. **Every change is listed.** Each fix-up, including truncation, appears in
+   `repairs`. One documented exception: content after the first complete value
+   is ignored without an entry (see "document-oriented" above).
+
+`repair_json` runs in time linear in the input size.
+
+### Differential check
+
+`benches/repair_differential.py` runs a seeded set of inputs (generated valid
+JSON, the same JSON with one model-style defect, and shapes reported upstream
+as "corrupts valid JSON") through beacon and, when installed, the
+`json_repair` package, and checks each against promises 1 to 3. Run with
+`--cases 3000 --seed 0` against `json_repair` 0.64.2:
+
+| Library | valid inputs changed | not idempotent | nondeterministic | raised on mangled input |
+| --- | --- | --- | --- | --- |
+| beacon | 0 of 3,015 | 0 of 3,000 | 0 | 652 of 3,000 |
+| json_repair | 85 of 3,015 | 0 of 3,000 | 0 | 0 |
+
+All 85 `json_repair` cases are the valid document `""` (an empty string),
+which it returns as empty output. beacon raises `MalformedOutputError` where it
+cannot repair the input without guessing; `json_repair` always returns
+something. The run says nothing about which repair of broken input is "right",
+only whether the contract holds. A 400-case run is part of the test suite.
