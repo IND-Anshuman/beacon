@@ -7,5 +7,5 @@ input:
 value:
   error:
     type: SchemaError
-    code: schema.invalid
-    message: "unsupported schema keyword \"nullable\" at '#'"
+    code: schema.nullable
+    message: "\"nullable\" at '#' is an OpenAPI keyword, not JSON Schema; write {\"type\": [\"T\", \"null\"]} instead"

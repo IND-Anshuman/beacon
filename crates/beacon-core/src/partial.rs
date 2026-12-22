@@ -37,6 +37,12 @@ pub struct PartialResult {
     pub complete: bool,
     /// How many code points of the input were consumed into `value`.
     pub consumed: usize,
+    /// JSON Pointers (RFC 6901) of every value in `value` that is still being
+    /// written and may change as more input arrives: the open containers from
+    /// the root down, then the leaf string if one was cut off. Empty when
+    /// `complete` is true, and empty when nothing was parsed. Any value not
+    /// listed here (and not inside a listed string) is final.
+    pub in_progress: Vec<String>,
 }
 
 /// Parses the best partial JSON value at the start of `text`.
@@ -47,7 +53,7 @@ pub fn parse_partial(text: &str) -> PartialResult {
     let mut p = Partial::new(text);
     p.skip_ws();
     if p.at_end() {
-        return PartialResult { value: Value::Null, complete: false, consumed: 0 };
+        return PartialResult { value: Value::Null, complete: false, consumed: 0, in_progress: Vec::new() };
     }
     match p.parse_value(0) {
         Some(value) => {
@@ -55,11 +61,15 @@ pub fn parse_partial(text: &str) -> PartialResult {
             p.skip_ws();
             let complete = !p.truncated && p.at_end();
             let consumed = TextPos::from_byte(text, end_byte).offset;
-            PartialResult { value, complete, consumed }
+            let in_progress = match (&p.open, complete) {
+                (Some(path), false) => pointers(path),
+                _ => Vec::new(),
+            };
+            PartialResult { value, complete, consumed, in_progress }
         }
         // Not a JSON value at the start (or only a truncated primitive): nothing
         // usable has been consumed yet.
-        None => PartialResult { value: Value::Null, complete: false, consumed: 0 },
+        None => PartialResult { value: Value::Null, complete: false, consumed: 0, in_progress: Vec::new() },
     }
 }
 
@@ -69,11 +79,56 @@ pub(crate) struct Partial<'a> {
     pub(crate) pos: usize,
     /// Set when the input ended before the value was complete.
     pub(crate) truncated: bool,
+    /// Path from the root to the value being parsed.
+    path: Vec<Seg>,
+    /// Snapshot of `path` at the first truncation: the values still in progress.
+    open: Option<Vec<Seg>>,
+}
+
+#[derive(Clone)]
+enum Seg {
+    Key(String),
+    Index(usize),
+}
+
+/// The JSON Pointer of every prefix of `path`, root (`""`) first.
+fn pointers(path: &[Seg]) -> Vec<String> {
+    let mut out = Vec::with_capacity(path.len() + 1);
+    let mut cur = String::new();
+    out.push(cur.clone());
+    for seg in path {
+        cur.push('/');
+        match seg {
+            Seg::Key(k) => cur.push_str(&k.replace('~', "~0").replace('/', "~1")),
+            Seg::Index(i) => cur.push_str(&i.to_string()),
+        }
+        out.push(cur.clone());
+    }
+    out
 }
 
 impl<'a> Partial<'a> {
     pub(crate) fn new(text: &'a str) -> Self {
-        Partial { text, bytes: text.as_bytes(), pos: 0, truncated: false }
+        Partial { text, bytes: text.as_bytes(), pos: 0, truncated: false, path: Vec::new(), open: None }
+    }
+
+    /// Marks truncation; the value at the current path is kept (and in progress).
+    fn cut(&mut self) {
+        if !self.truncated {
+            self.truncated = true;
+            self.open = Some(self.path.clone());
+        }
+    }
+
+    /// Marks truncation of a value that is dropped from the result (a cut-off
+    /// number, literal or missing value): its parent is the deepest in progress.
+    fn cut_dropped(&mut self) {
+        if !self.truncated {
+            self.truncated = true;
+            let mut path = self.path.clone();
+            path.pop();
+            self.open = Some(path);
+        }
     }
 
     fn peek(&self) -> Option<u8> {
@@ -122,7 +177,7 @@ impl<'a> Partial<'a> {
         // anything else is not this literal at all.
         if self.at_end_is_prefix_of(word) {
             self.pos = self.bytes.len();
-            self.truncated = true;
+            self.cut_dropped();
         }
         None
     }
@@ -136,7 +191,7 @@ impl<'a> Partial<'a> {
 
     fn parse_object(&mut self, depth: usize) -> Value {
         if depth > MAX_DEPTH {
-            self.truncated = true;
+            self.cut();
             self.pos = self.bytes.len();
             return Value::Null;
         }
@@ -146,7 +201,7 @@ impl<'a> Partial<'a> {
             self.skip_ws();
             match self.peek() {
                 None => {
-                    self.truncated = true;
+                    self.cut();
                     return Value::Object(entries);
                 }
                 Some(b'}') => {
@@ -165,26 +220,30 @@ impl<'a> Partial<'a> {
             self.skip_ws();
             match self.peek() {
                 None => {
-                    self.truncated = true; // dangling key, no colon
+                    self.cut(); // dangling key, no colon
                     return Value::Object(entries);
                 }
                 Some(b':') => self.pos += 1,
                 Some(_) => return Value::Object(entries),
             }
             self.skip_ws();
-            match self.parse_value(depth) {
+            self.path.push(Seg::Key(key.clone()));
+            let parsed = self.parse_value(depth);
+            if self.at_end() && matches!(parsed, Some(Value::Int(_) | Value::BigInt(_) | Value::Float(_))) {
+                self.cut(); // a number touching end of input may still grow
+            }
+            if parsed.is_none() && self.at_end() {
+                self.cut_dropped(); // dangling key, truncated value
+            }
+            self.path.pop();
+            match parsed {
                 Some(value) => insert(&mut entries, key, value),
-                None => {
-                    if self.at_end() {
-                        self.truncated = true; // dangling key, truncated value
-                    }
-                    return Value::Object(entries);
-                }
+                None => return Value::Object(entries),
             }
             self.skip_ws();
             match self.peek() {
                 None => {
-                    self.truncated = true;
+                    self.cut();
                     return Value::Object(entries);
                 }
                 Some(b',') => self.pos += 1,
@@ -199,7 +258,7 @@ impl<'a> Partial<'a> {
 
     fn parse_array(&mut self, depth: usize) -> Value {
         if depth > MAX_DEPTH {
-            self.truncated = true;
+            self.cut();
             self.pos = self.bytes.len();
             return Value::Null;
         }
@@ -209,7 +268,7 @@ impl<'a> Partial<'a> {
             self.skip_ws();
             match self.peek() {
                 None => {
-                    self.truncated = true;
+                    self.cut();
                     return Value::Array(items);
                 }
                 Some(b']') => {
@@ -218,19 +277,23 @@ impl<'a> Partial<'a> {
                 }
                 _ => {}
             }
-            match self.parse_value(depth) {
+            self.path.push(Seg::Index(items.len()));
+            let parsed = self.parse_value(depth);
+            if self.at_end() && matches!(parsed, Some(Value::Int(_) | Value::BigInt(_) | Value::Float(_))) {
+                self.cut(); // a number touching end of input may still grow
+            }
+            if parsed.is_none() && self.at_end() {
+                self.cut_dropped(); // truncated element
+            }
+            self.path.pop();
+            match parsed {
                 Some(item) => items.push(item),
-                None => {
-                    if self.at_end() {
-                        self.truncated = true; // truncated element
-                    }
-                    return Value::Array(items);
-                }
+                None => return Value::Array(items),
             }
             self.skip_ws();
             match self.peek() {
                 None => {
-                    self.truncated = true;
+                    self.cut();
                     return Value::Array(items);
                 }
                 Some(b',') => self.pos += 1,
@@ -253,7 +316,7 @@ impl<'a> Partial<'a> {
         loop {
             match self.peek_char() {
                 None => {
-                    self.truncated = true; // unterminated string
+                    self.cut(); // unterminated string
                     return out;
                 }
                 Some('"') => {
@@ -262,7 +325,7 @@ impl<'a> Partial<'a> {
                 }
                 Some('\\') => {
                     if !self.parse_escape(&mut out) {
-                        self.truncated = true; // trailing backslash at end of input
+                        self.cut(); // trailing backslash at end of input
                         return out;
                     }
                 }
@@ -365,7 +428,7 @@ impl<'a> Partial<'a> {
             _ => {
                 // A lone '-' (possibly at end of input): no value yet.
                 if self.at_end() {
-                    self.truncated = true;
+                    self.cut_dropped();
                 }
                 self.pos = start;
                 return None;
@@ -381,7 +444,7 @@ impl<'a> Partial<'a> {
                 valid_end = self.pos;
             } else {
                 if self.at_end() {
-                    self.truncated = true;
+                    self.cut();
                 }
                 self.pos = valid_end; // drop the dangling '.'
                 return self.finish_number(start, valid_end, false);
@@ -398,7 +461,7 @@ impl<'a> Partial<'a> {
                 valid_end = self.pos;
             } else {
                 if self.at_end() {
-                    self.truncated = true;
+                    self.cut();
                 }
                 self.pos = valid_end; // drop the dangling exponent
                 return self.finish_number(start, valid_end, is_float);
@@ -560,5 +623,49 @@ mod tests {
         let deep = "[".repeat(5000);
         let r = parse_partial(&deep); // must not panic or recurse past the limit
         assert!(!r.complete);
+    }
+
+    fn ip(text: &str) -> Vec<String> {
+        pp(text).in_progress
+    }
+
+    #[test]
+    fn in_progress_lists_open_values() {
+        assert!(ip(r#"{"a": [1, 2]}"#).is_empty());
+        assert!(ip("").is_empty());
+        assert!(ip("garbage").is_empty());
+        // cut-off string leaf is in progress
+        assert_eq!(ip(r#"{"a": {"b": "hel"#), ["", "/a", "/a/b"]);
+        // completed sibling string is final
+        assert_eq!(ip(r#"{"x": "done", "y": "par"#), ["", "/y"]);
+        // dropped literal / dangling key: only the container
+        assert_eq!(ip(r#"{"a": tr"#), [""]);
+        assert_eq!(ip(r#"{"a": "#), [""]);
+        assert_eq!(ip(r#"{"a"#), [""]);
+        assert_eq!(ip(r#"[1, 2, -"#), [""]);
+        // a number touching end of input may still grow
+        assert_eq!(ip(r#"{"n": 12"#), ["", "/n"]);
+        assert_eq!(ip("[[1], [2, 3"), ["", "/1", "/1/1"]);
+        // finished inner container after the cut point is final
+        assert_eq!(ip(r#"[{"a": 1}, "#), [""]);
+        // pointer escaping
+        assert_eq!(ip(r#"{"a/b~c": "x"#), ["", "/a~1b~0c"]);
+    }
+
+    #[test]
+    fn in_progress_strings_never_reported_final() {
+        // Promise: an unterminated string is never reported as complete.
+        let text = r#"{"k": "value"}"#;
+        for end in 0..text.len() {
+            let r = pp(&text[..end]);
+            assert!(!r.complete, "prefix {end}");
+            if let Value::Object(entries) = &r.value {
+                if let Some((_, Value::Str(_))) = entries.first() {
+                    // the string is either closed in the input or listed
+                    let closed = text[..end].matches('"').count() >= 4;
+                    assert!(closed || r.in_progress.contains(&"/k".to_string()), "prefix {end}");
+                }
+            }
+        }
     }
 }

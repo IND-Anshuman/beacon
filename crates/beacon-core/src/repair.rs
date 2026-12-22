@@ -14,8 +14,9 @@
 //! result is marked `incomplete`, and the final `truncated` repair names the
 //! brackets that were closed.
 
-use crate::error::{BlockError, ErrorKind, TextPos};
+use crate::error::{BlockError, ErrorKind};
 use crate::value::{Value, write_json_string};
+use std::collections::BTreeMap;
 
 /// Maximum nesting depth; matches the strict parser.
 pub const MAX_DEPTH: usize = 512;
@@ -43,6 +44,22 @@ fn no_json() -> BlockError {
 
 /// Repairs the JSON value at the start of `text`. Returns [`Repaired`], or a
 /// `NoJSONFoundError` if there is no value to repair at all.
+///
+/// Work is linear in `text.len()` (plus `O(log k)` per object key).
+///
+/// # Repair contract
+///
+/// "Repaired text" below means `repaired.value.to_json()`.
+///
+/// 1. **Valid JSON is untouched.** Strict JSON in gives a semantically equal
+///    value and an empty `repairs` list, with `incomplete == false`.
+/// 2. **Idempotent.** Repairing the repaired text returns the same text and
+///    reports no repairs.
+/// 3. **Deterministic.** The same input always gives the same value and the
+///    same ordered `repairs`.
+/// 4. **Every change is listed.** Anything that alters, drops or invents
+///    content is a [`Repair`] entry. The one exception is documented: content
+///    after the first complete value is ignored without an entry.
 pub fn repair(text: &str) -> Result<Repaired, BlockError> {
     let mut r = Repairer::new(text);
     r.strip_bom();
@@ -54,7 +71,7 @@ pub fn repair(text: &str) -> Result<Repaired, BlockError> {
         return Err(no_json());
     };
     if r.incomplete {
-        let at = TextPos::from_byte(text, text.len()).offset;
+        let at = r.offset(text.len());
         let mut detail = String::from("input ended before the JSON value was complete");
         if !r.closed.is_empty() {
             let brackets: String = r.closed.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(" ");
@@ -75,15 +92,48 @@ struct Repairer<'a> {
     incomplete: bool,
     /// Brackets closed because of truncation, innermost first.
     closed: Vec<char>,
+    /// Incremental offset cursor: `cur_chars` code points precede byte `cur_byte`.
+    cur_byte: usize,
+    cur_chars: usize,
 }
 
 impl<'a> Repairer<'a> {
     fn new(text: &'a str) -> Self {
-        Repairer { text, bytes: text.as_bytes(), pos: 0, repairs: Vec::new(), incomplete: false, closed: Vec::new() }
+        Repairer {
+            text,
+            bytes: text.as_bytes(),
+            pos: 0,
+            repairs: Vec::new(),
+            incomplete: false,
+            closed: Vec::new(),
+            cur_byte: 0,
+            cur_chars: 0,
+        }
+    }
+
+    /// Code-point offset of `byte`, clamped to a char boundary. Counts only the
+    /// text between the previous query and this one, so the total work over a
+    /// run is O(n) as long as queries are (nearly) monotone.
+    fn offset(&mut self, byte: usize) -> usize {
+        let mut b = byte.min(self.text.len());
+        while b > 0 && !self.text.is_char_boundary(b) {
+            b -= 1;
+        }
+        if b >= self.cur_byte {
+            self.cur_chars += self.text[self.cur_byte..b].chars().count();
+        } else {
+            self.cur_chars -= self.text[b..self.cur_byte].chars().count();
+        }
+        self.cur_byte = b;
+        self.cur_chars
     }
 
     fn record(&mut self, kind: &'static str, byte: usize, detail: impl Into<String>) {
-        let at = TextPos::from_byte(self.text, byte).offset;
+        let at = self.offset(byte);
+        self.push(kind, at, detail);
+    }
+
+    fn push(&mut self, kind: &'static str, at: usize, detail: impl Into<String>) {
         self.repairs.push(Repair { kind, at, detail: detail.into() });
     }
 
@@ -185,6 +235,7 @@ impl<'a> Repairer<'a> {
         }
         self.bump(); // '{'
         let mut entries: Vec<(String, Value)> = Vec::new();
+        let mut index: BTreeMap<String, usize> = BTreeMap::new();
         loop {
             self.skip_ws_and_comments();
             match self.peek() {
@@ -198,7 +249,7 @@ impl<'a> Repairer<'a> {
                 }
                 _ => {}
             }
-            let key_byte = self.pos;
+            let key_at = self.offset(self.pos);
             let Some(key) = self.parse_key() else {
                 self.truncate_close('}');
                 return Value::Object(entries);
@@ -209,21 +260,23 @@ impl<'a> Repairer<'a> {
             } else if self.at_end() {
                 self.truncate_close('}'); // dangling key, no colon
                 return Value::Object(entries);
+            } else {
+                // A missing colon with more text follows: proceed leniently.
+                self.record("missing_colon", self.pos, "inserted missing ':' after key");
             }
-            // A missing colon with more text follows: proceed leniently.
             let Some(value) = self.parse_value(depth) else {
                 self.truncate_close('}'); // dangling key, no value
                 return Value::Object(entries);
             };
-            self.insert(&mut entries, key, key_byte, value);
+            self.insert(&mut entries, &mut index, key, key_at, value);
             self.skip_ws_and_comments();
             match self.peek() {
                 Some(b',') => {
-                    let comma = self.pos;
+                    let comma = self.offset(self.pos);
                     self.bump();
                     self.skip_ws_and_comments();
                     if matches!(self.peek(), Some(b'}') | None) {
-                        self.record("trailing_comma", comma, "removed ',' before '}'");
+                        self.push("trailing_comma", comma, "removed ',' before '}'");
                         if self.peek() == Some(b'}') {
                             self.bump();
                         } else {
@@ -240,7 +293,7 @@ impl<'a> Repairer<'a> {
                     self.truncate_close('}');
                     return Value::Object(entries);
                 }
-                Some(_) => {} // missing comma: continue leniently
+                Some(_) => self.record("missing_comma", self.pos, "inserted missing ','"),
             }
         }
     }
@@ -274,11 +327,11 @@ impl<'a> Repairer<'a> {
             self.skip_ws_and_comments();
             match self.peek() {
                 Some(b',') => {
-                    let comma = self.pos;
+                    let comma = self.offset(self.pos);
                     self.bump();
                     self.skip_ws_and_comments();
                     if matches!(self.peek(), Some(b']') | None) {
-                        self.record("trailing_comma", comma, "removed ',' before ']'");
+                        self.push("trailing_comma", comma, "removed ',' before ']'");
                         if self.peek() == Some(b']') {
                             self.bump();
                         } else {
@@ -295,18 +348,26 @@ impl<'a> Repairer<'a> {
                     self.truncate_close(']');
                     return Value::Array(items);
                 }
-                Some(_) => {} // missing comma: continue leniently
+                Some(_) => self.record("missing_comma", self.pos, "inserted missing ','"),
             }
         }
     }
 
-    fn insert(&mut self, entries: &mut Vec<(String, Value)>, key: String, key_byte: usize, value: Value) {
-        if let Some(slot) = entries.iter_mut().find(|(k, _)| *k == key) {
+    fn insert(
+        &mut self,
+        entries: &mut Vec<(String, Value)>,
+        index: &mut BTreeMap<String, usize>,
+        key: String,
+        key_at: usize,
+        value: Value,
+    ) {
+        if let Some(&i) = index.get(&key) {
             let mut shown = String::new();
             write_json_string(&key, &mut shown);
-            slot.1 = value;
-            self.record("duplicate_keys", key_byte, format!("kept the last value for duplicate key {shown}"));
+            entries[i].1 = value;
+            self.push("duplicate_keys", key_at, format!("kept the last value for duplicate key {shown}"));
         } else {
+            index.insert(key.clone(), entries.len());
             entries.push((key, value));
         }
     }
@@ -420,6 +481,7 @@ impl<'a> Repairer<'a> {
     }
 
     fn parse_escape(&mut self, out: &mut String, close: char) {
+        let bs = self.pos;
         self.pos += 1; // backslash
         let Some(c) = self.peek_char() else {
             self.incomplete = true;
@@ -436,12 +498,13 @@ impl<'a> Repairer<'a> {
             't' => '\t',
             'u' => {
                 self.pos += 1;
-                self.parse_unicode(out);
+                self.parse_unicode(out, bs);
                 return;
             }
             other if other == close => close,
             other => {
                 // Unknown escape: keep the character literally (lenient).
+                self.record("invalid_escape", bs, format!("kept unknown escape \\{other} as '{other}'"));
                 out.push(other);
                 self.pos += other.len_utf8();
                 return;
@@ -462,9 +525,14 @@ impl<'a> Repairer<'a> {
         Some(v)
     }
 
-    fn parse_unicode(&mut self, out: &mut String) {
+    fn bad_unicode(&mut self, out: &mut String, bs: usize) {
+        self.record("invalid_escape", bs, "replaced invalid \\u escape with U+FFFD");
+        out.push('\u{FFFD}');
+    }
+
+    fn parse_unicode(&mut self, out: &mut String, bs: usize) {
         let Some(first) = self.read_hex4() else {
-            out.push('\u{FFFD}');
+            self.bad_unicode(out, bs);
             return;
         };
         let code = if (0xD800..0xDC00).contains(&first) {
@@ -475,16 +543,16 @@ impl<'a> Repairer<'a> {
                         0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00)
                     }
                     _ => {
-                        out.push('\u{FFFD}');
+                        self.bad_unicode(out, bs);
                         return;
                     }
                 }
             } else {
-                out.push('\u{FFFD}');
+                self.bad_unicode(out, bs);
                 return;
             }
         } else if (0xDC00..0xE000).contains(&first) {
-            out.push('\u{FFFD}');
+            self.bad_unicode(out, bs);
             return;
         } else {
             first
@@ -534,6 +602,9 @@ impl<'a> Repairer<'a> {
         } else {
             int_part
         };
+        if rest.starts_with('.') && !rest.as_bytes().get(1).is_some_and(u8::is_ascii_digit) {
+            self.record("number_format", start, format!("added missing digits after the decimal point in '{body}'"));
+        }
         let lexeme = format!("{}{}{}", if neg { "-" } else { "" }, cleaned_int, rest);
         if rest.is_empty() {
             match lexeme.parse::<i64>() {
@@ -687,6 +758,25 @@ mod tests {
         assert_eq!(repair("").unwrap_err().code, "json.not_found");
         assert_eq!(repair("   \n  ").unwrap_err().code, "json.not_found");
         assert_eq!(repair("just some prose").unwrap_err().code, "json.not_found");
+    }
+
+    #[test]
+    fn repair_offsets_survive_out_of_order_records() {
+        // The comment is recorded while skipping whitespace after the comma, so
+        // it lands in the log before the (earlier-positioned) trailing comma.
+        let r = rep("[1,/*é*/]");
+        let got: Vec<_> = r.repairs.iter().map(|x| (x.kind, x.at)).collect();
+        assert_eq!(got, vec![("comment", 3), ("trailing_comma", 2)]);
+    }
+
+    #[test]
+    fn previously_silent_changes_are_reported() {
+        assert_eq!(kinds(r#"["a\qb"]"#), vec!["invalid_escape"]);
+        assert_eq!(kinds(r#"["\u12G4"]"#), vec!["invalid_escape"]);
+        assert_eq!(kinds(r#"["\ud800"]"#), vec!["invalid_escape"]);
+        assert_eq!(kinds("[1 2]"), vec!["missing_comma"]);
+        assert_eq!(kinds(r#"{"a" 1}"#), vec!["missing_colon"]);
+        assert_eq!(kinds("[1., 2.5]"), vec!["number_format"]);
     }
 
     #[test]

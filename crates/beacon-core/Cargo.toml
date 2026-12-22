@@ -13,16 +13,55 @@ categories = ["parser-implementations", "text-processing"]
 
 [lib]
 name = "beacon_core"
+# No #[bench] in the lib: keeps `cargo bench -p beacon-core -- --save-baseline x`
+# from passing criterion flags to the libtest harness, which rejects them.
+bench = false
+
+[features]
+default = ["full"]
+full = ["engine", "blocks", "ecma-regex"]
+# JSON extraction, partial parsing, streams, tool calls, repair. No regex or Unicode tables.
+engine = []
+blocks = ["dep:regex", "dep:aho-corasick", "dep:unicode-normalization", "dep:blake3"]
+# ECMA-262 regexes for `dialect="2020-12"` schemas: a vendored, unsafe-free copy
+# of `regress` 0.12.0 with a deterministic step limit (src/ecma_regex/).
+ecma-regex = ["blocks", "dep:memchr"]
 
 [dependencies]
 # "pure": portable Rust implementation (SIMD via intrinsics), no C toolchain needed.
-blake3 = { version = "1.8", features = ["pure"] }
-regex = { version = "1.12", default-features = false, features = ["std", "perf", "unicode"] }
-aho-corasick = "1.1"
-unicode-normalization = "0.1.24"
+blake3 = { optional = true, version = "1.8", features = ["pure"] }
+regex = { optional = true, version = "1.12", default-features = false, features = ["std", "perf", "unicode"] }
+aho-corasick = { version = "1.1", optional = true }
+unicode-normalization = { version = "0.1.24", optional = true }
+# Byte searches in the vendored ECMA regex engine (`ecma-regex`).
+memchr = { version = "2.4", optional = true, default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+criterion = { version = "0.5", default-features = false }
+boon = { version = "=0.6.1", default-features = false }
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[[bench]]
+name = "schema"
+harness = false
+required-features = ["blocks"]
+
+# Sized benches (1 KB / 100 KB / 1 MB). Inputs: `python benches/make_fixtures.py`.
+[[bench]]
+name = "engine"
+harness = false
+required-features = ["engine"]
+
+[[bench]]
+name = "blocks"
+harness = false
+required-features = ["blocks"]
+
+[[test]]
+# Differential oracle (dev-dependency boon): compares verdicts under dialect="2020-12".
+name = "oracle_boon"
+required-features = ["ecma-regex"]
 
 [lints]
 workspace = true

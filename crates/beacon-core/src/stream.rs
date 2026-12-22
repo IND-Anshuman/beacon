@@ -17,22 +17,31 @@
 //!   [`crate::redact::redact`] of the whole text, for any chunking, provided no
 //!   sensitive match is longer than `max_secret_len` code points. Each step
 //!   rescans only a bounded window, so cost is linear in the input.
-//! * [`ToolCallStream`]: re-reads the buffer with
-//!   [`crate::parse_tool_call::parse_all`] only when a chunk contains a
-//!   delimiter that can close a call (`)`, `}`, `]` or `>`), and always at
-//!   close. Calls are emitted in text order, never half-formed.
+//! * [`ToolCallStream`]: for `hermes`, `bracket` (JSON form) and `xml_invoke`
+//!   it scans each byte once with a cursor and hands only a completed call's
+//!   span to the format's parser, so total work is linear in the input. Every
+//!   other format, and text that mixes formats, re-reads the buffer with
+//!   [`crate::parse_tool_call::parse_all`] when a chunk contains a delimiter
+//!   that can close a call (`)`, `}`, `]` or `>`), and always at close. Calls
+//!   are emitted in text order, never half-formed, and equal `parse_all` of the
+//!   whole text for any chunking.
 //!
 //! Commit rule (JSON): an element of a top-level array (or `(key, value)` member
 //! of a top-level object) is committed once a following element has started or
 //! the container is complete; at close, the remaining items flush. A top-level
 //! scalar commits only at close, and only if it parsed completely.
 
+#[cfg(feature = "engine")]
 use std::collections::HashMap;
 
 use crate::error::BlockError;
-use crate::parse_tool_call::{self, ToolCall};
+#[cfg(feature = "engine")]
+use crate::parse_tool_call::{self, BlockKind, ToolCall};
+#[cfg(feature = "engine")]
 use crate::partial::{MAX_DEPTH, Partial, parse_partial};
+#[cfg(feature = "blocks")]
 use crate::redact::{CompiledSpec, IncrementalFinder, Spec, check_replacement, render_replacement};
+#[cfg(feature = "engine")]
 use crate::value::Value;
 
 fn closed_err(what: &str) -> BlockError {
@@ -42,6 +51,7 @@ fn closed_err(what: &str) -> BlockError {
 // ===================================================================== JSON
 
 /// One committed top-level item.
+#[cfg(feature = "engine")]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Committed {
     /// An element of a top-level array, or a top-level scalar.
@@ -51,6 +61,7 @@ pub enum Committed {
 }
 
 /// The state after one [`JsonStream::feed`] or [`JsonStream::close`].
+#[cfg(feature = "engine")]
 #[derive(Debug, Clone, PartialEq)]
 pub struct JsonUpdate {
     /// Whether the buffer is one complete JSON value (as [`parse_partial`]).
@@ -64,6 +75,7 @@ pub struct JsonUpdate {
     pub buffered: usize,
 }
 
+#[cfg(feature = "engine")]
 impl Committed {
     /// The canonical JSON form the bindings share: an item is its value, a
     /// member is the pair `[key, value]`.
@@ -75,6 +87,7 @@ impl Committed {
     }
 }
 
+#[cfg(feature = "engine")]
 impl JsonUpdate {
     /// The canonical JSON form the bindings share:
     /// `{"complete", "consumed", "committed", "buffered"}`.
@@ -89,6 +102,7 @@ impl JsonUpdate {
     }
 }
 
+#[cfg(feature = "engine")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Array,
@@ -97,6 +111,7 @@ enum Kind {
 
 /// Where a container frame is in its loop. Mirrors the control flow of the
 /// recursive parser in [`crate::partial`] exactly.
+#[cfg(feature = "engine")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
     /// Top of the array loop (after `[` or `,`): a value or `]`.
@@ -120,6 +135,7 @@ enum State {
 }
 
 /// A scalar token still being scanned.
+#[cfg(feature = "engine")]
 #[derive(Debug, Clone, Copy)]
 enum Leaf {
     /// A string; `start` is the opening quote, `escape` is set when the last
@@ -137,6 +153,7 @@ enum Leaf {
     },
 }
 
+#[cfg(feature = "engine")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
     /// Only whitespace so far.
@@ -152,6 +169,7 @@ enum Phase {
 }
 
 /// Incremental [`parse_partial`] with committed top-level items.
+#[cfg(feature = "engine")]
 #[derive(Debug, Clone)]
 pub struct JsonStream {
     buf: String,
@@ -179,6 +197,7 @@ pub struct JsonStream {
     emitted: usize,
 }
 
+#[cfg(feature = "engine")]
 impl Default for JsonStream {
     fn default() -> Self {
         Self::new()
@@ -188,6 +207,7 @@ impl Default for JsonStream {
 /// What the in-progress part of the value would contribute if the input ended
 /// now: whether it yields a value, where parsing stopped, and whether it was
 /// cut off.
+#[cfg(feature = "engine")]
 struct Tail {
     yields: bool,
     end: usize,
@@ -196,6 +216,7 @@ struct Tail {
 
 /// Whether scanning the number at `start` reaches the end of the buffer (so
 /// more input could still change it). Mirrors `Partial::parse_number`.
+#[cfg(feature = "engine")]
 fn number_pending(b: &[u8], start: usize) -> bool {
     let digits = |i: &mut usize| {
         while matches!(b.get(*i), Some(b'0'..=b'9')) {
@@ -244,6 +265,7 @@ fn number_pending(b: &[u8], start: usize) -> bool {
     }
 }
 
+#[cfg(feature = "engine")]
 impl JsonStream {
     pub fn new() -> Self {
         JsonStream {
@@ -783,6 +805,7 @@ impl JsonStream {
 /// result is exactly [`crate::redact::redact`] of the whole text whenever no
 /// candidate match is longer than `max_secret_len` code points. Each step scans
 /// O(`max_secret_len`) new text per detector: the stream is linear.
+#[cfg(feature = "blocks")]
 pub struct RedactStream {
     finder: IncrementalFinder,
     replacement: String,
@@ -797,6 +820,7 @@ pub struct RedactStream {
     closed: bool,
 }
 
+#[cfg(feature = "blocks")]
 impl RedactStream {
     pub fn new(spec: &Spec<'_>, replacement: &str, max_secret_len: usize) -> Result<Self, BlockError> {
         if max_secret_len == 0 {
@@ -915,21 +939,227 @@ impl RedactStream {
 // ===================================================================== tool calls
 
 /// Streaming tool-call detection over [`parse_tool_call::parse_all`].
-#[derive(Debug, Clone, Default)]
+///
+/// Block formats with explicit delimiters (`hermes`, `bracket` in its JSON
+/// form, `xml_invoke`) are scanned once, with a cursor: only bytes not yet
+/// seen are examined, and a block is handed to its format's parser when its
+/// closing delimiter arrives (a `hermes`/`bracket` call whose JSON is already
+/// complete is handed over then, as soon as its last `}`/`]` arrives, just as
+/// the whole-buffer parse would report it). Total work is linear in the input.
+///
+/// Everything else (raw JSON, Python-style calls, `llama`, `mistral`, the
+/// model-template formats, and any text where the fast path cannot be proven
+/// equal to the whole-buffer parse) uses the older path: re-parse the whole
+/// buffer when a chunk contains a delimiter that can close a call.
+#[cfg(feature = "engine")]
+#[derive(Debug, Clone)]
 pub struct ToolCallStream {
     buf: String,
     chars: usize,
     emitted: usize,
     closed: bool,
+    mode: Mode,
+    /// Scan position: every byte before it has been examined.
+    cursor: usize,
+    open: Option<OpenBlock>,
+    /// Calls of closed blocks, held while a later block is incomplete (the
+    /// whole-buffer parse reports nothing until every block parses).
+    pending: Vec<ToolCall>,
 }
 
+#[cfg(feature = "engine")]
+impl Default for ToolCallStream {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// How the stream finds calls.
+#[cfg(feature = "engine")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// No tagged marker seen yet and nothing emitted: whole-buffer parse per
+    /// closing chunk while the cursor looks for the first marker.
+    Plain,
+    /// Inside the linear scan.
+    Tagged,
+    /// Whole-buffer parse per closing chunk, for the rest of the stream.
+    Fallback,
+}
+
+#[cfg(feature = "engine")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Marker {
+    Block(BlockKind),
+    /// A format the scan does not handle (or one that changes how the whole
+    /// buffer is read): use the whole-buffer parse.
+    Other,
+}
+
+#[cfg(feature = "engine")]
+const MARKERS: [(&str, Marker); 8] = [
+    ("<tool_call>", Marker::Block(BlockKind::Hermes)),
+    ("[TOOL_CALL]", Marker::Block(BlockKind::Bracket)),
+    ("<invoke", Marker::Block(BlockKind::Invoke)),
+    ("[TOOL_CALLS]", Marker::Other),
+    ("<|python_tag|>", Marker::Other),
+    ("to=functions.", Marker::Other),
+    ("<｜tool▁call▁begin｜>", Marker::Other),
+    ("<|tool_call_begin|>", Marker::Other),
+];
+
+#[cfg(feature = "engine")]
+enum Probe {
+    /// The open block's closing delimiter, of this many bytes.
+    Close(usize),
+    Marker(Marker, usize),
+    /// The buffer ends inside something that may become a delimiter.
+    Wait,
+    No,
+}
+
+/// Whether a delimiter or marker can start at this byte.
+#[cfg(feature = "engine")]
+fn starts_delimiter(b: u8) -> bool {
+    matches!(b, b'<' | b'[' | b't' | 0xEF)
+}
+
+/// Classifies the text starting at a candidate byte.
+#[cfg(feature = "engine")]
+fn probe(rest: &[u8], close: Option<&str>) -> Probe {
+    let mut wait = false;
+    if let Some(c) = close.map(str::as_bytes) {
+        if rest.starts_with(c) {
+            return Probe::Close(c.len());
+        }
+        wait |= rest.len() < c.len() && c.starts_with(rest);
+    }
+    for (pat, marker) in MARKERS {
+        let pat = pat.as_bytes();
+        if rest.starts_with(pat) {
+            if marker != Marker::Block(BlockKind::Invoke) {
+                return Probe::Marker(marker, pat.len());
+            }
+            // `<invoke` only opens a call before whitespace or `>`.
+            match rest.get(pat.len()) {
+                None => wait = true,
+                Some(b' ' | b'\t' | b'\n' | b'\r' | b'>') => return Probe::Marker(marker, pat.len()),
+                Some(_) => {}
+            }
+        } else {
+            wait |= rest.len() < pat.len() && pat.starts_with(rest);
+        }
+    }
+    if wait { Probe::Wait } else { Probe::No }
+}
+
+/// A tagged block whose closing delimiter has not arrived.
+#[cfg(feature = "engine")]
+#[derive(Debug, Clone)]
+struct OpenBlock {
+    kind: BlockKind,
+    /// Offset of the opening delimiter.
+    start: usize,
+    content_start: usize,
+    /// `xml_invoke` only: still inside the `<invoke ...>` start tag.
+    in_tag: bool,
+    /// JSON blocks: tracks the content's top-level value.
+    lead_seen: bool,
+    depth: usize,
+    in_str: bool,
+    escaped: bool,
+    value_done: bool,
+    /// The complete value has been tried against the parser.
+    attempted: bool,
+    /// Calls already emitted from this block, before its closing delimiter.
+    early: usize,
+}
+
+#[cfg(feature = "engine")]
+impl OpenBlock {
+    fn new(kind: BlockKind, start: usize, content_start: usize) -> Self {
+        OpenBlock {
+            kind,
+            start,
+            content_start,
+            in_tag: kind == BlockKind::Invoke,
+            lead_seen: false,
+            depth: 0,
+            in_str: false,
+            escaped: false,
+            value_done: false,
+            attempted: false,
+            early: 0,
+        }
+    }
+
+    fn close(&self) -> Option<&'static str> {
+        match self.kind {
+            BlockKind::Hermes => Some("</tool_call>"),
+            BlockKind::Bracket => Some("[/TOOL_CALL]"),
+            BlockKind::Invoke if self.in_tag => None,
+            BlockKind::Invoke => Some("</invoke>"),
+        }
+    }
+
+    /// Tracks the top-level JSON value of the content. `false` if the
+    /// content does not start with `{` or `[` (not the JSON form).
+    fn track(&mut self, b: u8) -> bool {
+        if self.value_done {
+            return true;
+        }
+        if !self.lead_seen {
+            match b {
+                b' ' | b'\t' | b'\n' | b'\r' => {}
+                b'{' | b'[' => {
+                    self.lead_seen = true;
+                    self.depth = 1;
+                }
+                _ => return false,
+            }
+            return true;
+        }
+        if self.in_str {
+            if self.escaped {
+                self.escaped = false;
+            } else if b == b'\\' {
+                self.escaped = true;
+            } else if b == b'"' {
+                self.in_str = false;
+            }
+            return true;
+        }
+        match b {
+            b'"' => self.in_str = true,
+            b'{' | b'[' => self.depth += 1,
+            b'}' | b']' => {
+                self.depth = self.depth.saturating_sub(1);
+                self.value_done = self.depth == 0;
+            }
+            _ => {}
+        }
+        true
+    }
+}
+
+#[cfg(feature = "engine")]
 fn may_close_a_call(chunk: &str) -> bool {
     chunk.bytes().any(|b| matches!(b, b')' | b'}' | b']' | b'>'))
 }
 
+#[cfg(feature = "engine")]
 impl ToolCallStream {
     pub fn new() -> Self {
-        Self::default()
+        ToolCallStream {
+            buf: String::new(),
+            chars: 0,
+            emitted: 0,
+            closed: false,
+            mode: Mode::Plain,
+            cursor: 0,
+            open: None,
+            pending: Vec::new(),
+        }
     }
 
     /// Appends `chunk`; returns the tool calls that are newly complete.
@@ -939,16 +1169,29 @@ impl ToolCallStream {
         }
         self.buf.push_str(chunk);
         self.chars += chunk.chars().count();
-        if !may_close_a_call(chunk) {
-            return Ok(Vec::new());
+        let mut out = Vec::new();
+        if self.mode == Mode::Plain {
+            self.find_first_marker();
         }
-        Ok(self.flush())
+        if self.mode == Mode::Tagged {
+            self.scan(&mut out);
+        }
+        if self.mode != Mode::Tagged && may_close_a_call(chunk) {
+            let new = self.flush(false);
+            if self.mode == Mode::Plain && !new.is_empty() {
+                // Calls found without any marker: later markers would change
+                // what the whole buffer means, so stay on the whole-buffer parse.
+                self.mode = Mode::Fallback;
+            }
+            out.extend(new);
+        }
+        Ok(out)
     }
 
     /// Re-reads the whole buffer and returns any calls not yet emitted.
     /// Idempotent.
     pub fn close(&mut self) -> Vec<ToolCall> {
-        let out = self.flush();
+        let out = self.flush(true);
         self.closed = true;
         out
     }
@@ -965,16 +1208,154 @@ impl ToolCallStream {
         self.emitted
     }
 
-    fn flush(&mut self) -> Vec<ToolCall> {
+    fn flush(&mut self, last: bool) -> Vec<ToolCall> {
         // parse_all is all-or-nothing: an error means the buffer ends in an
         // incomplete or malformed call, so hold until it completes.
-        let Ok(calls) = parse_tool_call::parse_all(&self.buf) else {
+        let Ok(mut calls) = parse_tool_call::parse_all(&self.buf) else {
             return Vec::new();
         };
+        // A `glm` call collects arguments until its `</tool_call>`: until
+        // then the call in hand is only a prefix of the final one.
+        if !last && calls.last().is_some_and(|c| c.format == "glm") && self.in_open_tool_call() {
+            calls.pop();
+        }
         let count = calls.len();
         let new = calls.into_iter().skip(self.emitted).collect();
         self.emitted = self.emitted.max(count); // never re-emit a call
         new
+    }
+
+    /// Plain mode: advances the cursor to the first tagged marker. A marker
+    /// the scan handles starts it; any other marker selects the fallback.
+    fn find_first_marker(&mut self) {
+        let bytes = self.buf.as_bytes();
+        let mut p = self.cursor;
+        while let Some(rel) = bytes[p..].iter().position(|&b| starts_delimiter(b)) {
+            p += rel;
+            match probe(&bytes[p..], None) {
+                Probe::Wait => {
+                    // A marker may still be arriving.
+                    self.cursor = p;
+                    return;
+                }
+                Probe::No | Probe::Close(_) => p += 1,
+                Probe::Marker(Marker::Other, _) => {
+                    self.mode = Mode::Fallback;
+                    return;
+                }
+                Probe::Marker(Marker::Block(kind), len) => {
+                    self.mode = Mode::Tagged;
+                    self.open = Some(OpenBlock::new(kind, p, p + len));
+                    self.cursor = p + len;
+                    return;
+                }
+            }
+        }
+        self.cursor = bytes.len();
+    }
+
+    /// Tagged mode: examines bytes from the cursor, handing each completed
+    /// block to its parser. Leaves the mode as `Fallback` if anything is not
+    /// provably what the whole-buffer parse would see.
+    fn scan(&mut self, out: &mut Vec<ToolCall>) {
+        let len = self.buf.len();
+        let mut p = self.cursor;
+        let mut open = self.open.take();
+        while p < len {
+            let bytes = self.buf.as_bytes();
+            let Some(block) = open.as_mut() else {
+                let Some(rel) = bytes[p..].iter().position(|&b| starts_delimiter(b)) else {
+                    p = len;
+                    break;
+                };
+                p += rel;
+                match probe(&bytes[p..], None) {
+                    Probe::Wait => break,
+                    Probe::No | Probe::Close(_) => p += 1,
+                    Probe::Marker(Marker::Other, _) => {
+                        self.mode = Mode::Fallback;
+                        break;
+                    }
+                    Probe::Marker(Marker::Block(kind), n) => {
+                        open = Some(OpenBlock::new(kind, p, p + n));
+                        p += n;
+                    }
+                }
+                continue;
+            };
+            let b = bytes[p];
+            if starts_delimiter(b) {
+                match probe(&bytes[p..], block.close()) {
+                    Probe::Wait => break,
+                    Probe::Marker(..) => {
+                        self.mode = Mode::Fallback;
+                        break;
+                    }
+                    Probe::Close(n) => {
+                        let end = p + n;
+                        let parsed = parse_tool_call::parse_block(
+                            block.kind,
+                            &self.buf[..end],
+                            block.start,
+                            block.content_start,
+                            p,
+                        );
+                        match parsed {
+                            Ok(calls) => self.pending.extend(calls.into_iter().skip(block.early)),
+                            Err(_) => {
+                                self.mode = Mode::Fallback;
+                                break;
+                            }
+                        }
+                        open = None;
+                        p = end;
+                        continue;
+                    }
+                    Probe::No => {}
+                }
+            }
+            if block.in_tag {
+                if b == b'>' {
+                    block.in_tag = false;
+                    block.content_start = p + 1;
+                }
+            } else if block.kind != BlockKind::Invoke && !block.track(b) {
+                self.mode = Mode::Fallback;
+                break;
+            }
+            p += 1;
+        }
+        self.cursor = p;
+        if self.mode == Mode::Tagged {
+            // The whole-buffer parse reports calls only when every block
+            // parses. An unclosed block parses as far as the end of the text,
+            // so one whose JSON value is complete counts as a call already
+            // (tried once, over the block).
+            let mut resolved = open.is_none();
+            if let Some(block) = open.as_mut().filter(|b| b.value_done && !b.attempted) {
+                block.attempted = true;
+                let parsed = parse_tool_call::parse_block(block.kind, &self.buf, block.start, block.content_start, len);
+                if let Ok(calls) = parsed {
+                    block.early = calls.len();
+                    self.pending.extend(calls);
+                    resolved = true;
+                }
+            }
+            if resolved {
+                self.emitted += self.pending.len();
+                out.append(&mut self.pending);
+            }
+        }
+        self.open = open;
+    }
+
+    /// Whether the buffer ends inside a `<tool_call>` block that has no
+    /// `</tool_call>` yet.
+    fn in_open_tool_call(&self) -> bool {
+        match (self.buf.rfind("<tool_call>"), self.buf.rfind("</tool_call>")) {
+            (Some(open), Some(close)) => open > close,
+            (open, _) => open.is_some(),
+        }
     }
 }
 
@@ -983,14 +1364,17 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::*;
+    #[cfg(feature = "engine")]
     use crate::partial::PartialResult;
 
     /// The definition: re-parse the whole buffer after every chunk.
+    #[cfg(feature = "engine")]
     struct Reference {
         buf: String,
         emitted: usize,
     }
 
+    #[cfg(feature = "engine")]
     impl Reference {
         fn step(&mut self, closed: bool) -> (PartialResult, Vec<Committed>) {
             let r = parse_partial(&self.buf);
@@ -1028,6 +1412,7 @@ mod tests {
     }
 
     /// Feeds `chunks` to both and asserts every update matches.
+    #[cfg(feature = "engine")]
     fn check(chunks: &[&str]) {
         let mut s = JsonStream::new();
         let mut r = Reference { buf: String::new(), emitted: 0 };
@@ -1052,6 +1437,7 @@ mod tests {
     }
 
     /// Every split point, and one char per chunk.
+    #[cfg(feature = "engine")]
     fn check_all_splits(text: &str) {
         check(&[text]);
         let chars: Vec<String> = text.chars().map(String::from).collect();
@@ -1061,6 +1447,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "engine")]
     const KNOWN: &[&str] = &[
         "",
         "   ",
@@ -1114,6 +1501,7 @@ mod tests {
         r#"{"items": [1, 2.5, -3, "a\n", true, null], "nested": {"x": [false]}}"#,
     ];
 
+    #[cfg(feature = "engine")]
     #[test]
     fn known_cases() {
         for text in KNOWN {
@@ -1121,6 +1509,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "engine")]
     fn committed_all(chunks: &[&str]) -> Vec<Committed> {
         let mut s = JsonStream::new();
         let mut out = Vec::new();
@@ -1135,6 +1524,7 @@ mod tests {
     /// Independent of the reference: any split commits the same items, each
     /// exactly once. (Objects with duplicate keys are the documented
     /// exception: a member commits with its value when the next began.)
+    #[cfg(feature = "engine")]
     #[test]
     fn every_split_commits_each_item_once() {
         let duplicate_keys = |t: &str| t.starts_with(r#"{"a": 1, "b": 2, "a""#) || t.starts_with(r#"{"k\u00e9y""#);
@@ -1153,6 +1543,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "engine")]
     #[test]
     fn deep_nesting_is_bounded() {
         let deep = "[".repeat(600) + "1" + &"]".repeat(600);
@@ -1164,8 +1555,10 @@ mod tests {
     }
 
     /// xorshift: deterministic pseudo-random input for differential fuzzing.
+    #[cfg(any(feature = "engine", feature = "blocks"))]
     struct Rng(u64);
 
+    #[cfg(any(feature = "engine", feature = "blocks"))]
     impl Rng {
         fn next(&mut self) -> u64 {
             self.0 ^= self.0 << 13;
@@ -1178,6 +1571,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "engine")]
     fn gen_value(rng: &mut Rng, depth: usize, out: &mut String) {
         const ATOMS: [&str; 18] = [
             "0",
@@ -1227,6 +1621,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "engine")]
     fn mutate(rng: &mut Rng, text: &str) -> String {
         let mut chars: Vec<char> = text.chars().collect();
         for _ in 0..rng.below(3) {
@@ -1246,6 +1641,7 @@ mod tests {
         chars.into_iter().collect()
     }
 
+    #[cfg(feature = "engine")]
     #[test]
     fn differential_fuzz_against_reparse() {
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
@@ -1272,6 +1668,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "engine")]
     #[test]
     fn feeding_after_close_errors() {
         let mut s = JsonStream::new();
@@ -1279,6 +1676,7 @@ mod tests {
         assert_eq!(s.feed("x").unwrap_err().code, "stream.closed");
     }
 
+    #[cfg(feature = "engine")]
     #[test]
     fn long_streams_are_linear() {
         // 20k elements fed 8 bytes at a time: must finish quickly (the
@@ -1303,10 +1701,12 @@ mod tests {
 
     // ------------------------------------------------------------- redaction
 
+    #[cfg(feature = "blocks")]
     fn spec() -> Spec<'static> {
         Spec { labels: crate::redact::policy_labels("default").unwrap().to_vec(), custom: &[], terms: &[] }
     }
 
+    #[cfg(feature = "blocks")]
     fn stream_redact(chunks: &[&str], max: usize) -> (String, Vec<String>) {
         let spec = spec();
         let mut r = RedactStream::new(&spec, "[REDACTED:{label}]", max).unwrap();
@@ -1316,6 +1716,7 @@ mod tests {
         (pieces.concat(), pieces)
     }
 
+    #[cfg(feature = "blocks")]
     fn chunked<'t>(rng: &mut Rng, text: &'t str, max_chars: usize) -> Vec<&'t str> {
         let mut chunks = Vec::new();
         let mut rest = text;
@@ -1329,6 +1730,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "blocks")]
     fn redaction_matches_batch_for_any_split() {
         let words = [
             "hello",
@@ -1391,6 +1793,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "blocks")]
     fn redaction_handles_long_runs_of_overlapping_candidates() {
         // Digit groups where credit-card, SSN and phone candidates overlap in a
         // long chain: a rescanning window would lose the scan's phase here.
@@ -1414,6 +1817,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "blocks")]
     fn redactor_rejects_bad_options_eagerly() {
         let spec = spec();
         assert_eq!(RedactStream::new(&spec, "x", 0).err().map(|e| e.code), Some("stream.invalid_max_secret_len"));
@@ -1424,6 +1828,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "blocks")]
     fn long_redaction_stream_is_linear() {
         let text = "hello world contact bob@example.com or 555-123-4567. ".repeat(4000); // ~200 KB
         let spec = spec();
@@ -1435,6 +1840,7 @@ mod tests {
 
     // ------------------------------------------------------------- tool calls
 
+    #[cfg(feature = "engine")]
     #[test]
     fn tool_calls_emit_when_complete() {
         let mut t = ToolCallStream::new();
@@ -1446,6 +1852,7 @@ mod tests {
         assert_eq!(t.feed("x").unwrap_err().code, "stream.closed");
     }
 
+    #[cfg(feature = "engine")]
     #[test]
     fn tool_calls_equal_batch_for_any_split() {
         let text = r#"think <tool_call>{"name": "f", "arguments": {"x": [1, 2]}}</tool_call> then <tool_call>{"name": "g", "arguments": {}}</tool_call>"#;

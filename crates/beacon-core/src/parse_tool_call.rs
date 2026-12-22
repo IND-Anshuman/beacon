@@ -1,6 +1,6 @@
 //! Extract tool / function calls from LLM output.
 //!
-//! Formats are tried in three tiers; the first tier that finds anything wins:
+//! Formats are tried in three tiers; the first tier that finds anything wins.\n//! A fourth group (model-template formats) is tried only when all three fail:
 //!
 //! 1. **Tagged** — explicit markers, in text order:
 //!    * `hermes`: `<tool_call>{json}</tool_call>` (Hermes, Qwen, many fine-tunes)
@@ -17,6 +17,15 @@
 //!    `arguments` given as a JSON string (OpenAI) is parsed strictly.
 //! 3. **Python call** (`python`) — `name(key=value, ...)` with Python or JSON
 //!    literals. Only keyword arguments are supported.
+//!
+//! 4. **Model templates**, tried in this order only after tiers 1-3 found
+//!    nothing or failed:
+//!    * `harmony`: gpt-oss `<|channel|>commentary to=functions.NAME <|constrain|>json<|message|>{json}<|call|>`
+//!    * `deepseek`: DeepSeek V3 `<｜tool▁call▁begin｜>function<｜tool▁sep｜>NAME` + fenced JSON, and
+//!      V3.1/V3.2 `<｜tool▁call▁begin｜>NAME<｜tool▁sep｜>{json}<｜tool▁call▁end｜>`
+//!    * `kimi`: `<|tool_call_begin|>functions.NAME:0<|tool_call_argument_begin|>{json}<|tool_call_end|>`
+//!    * `glm`: `<tool_call>NAME<arg_key>K</arg_key><arg_value>V</arg_value></tool_call>`
+//!    * `qwen_xml`: Qwen3-Coder `<tool_call><function=NAME><parameter=K>V</parameter></function></tool_call>`
 //!
 //! Inside a tier, malformed input that clearly intended a call raises
 //! `MalformedOutputError` with its position — it is never skipped.
@@ -770,10 +779,346 @@ fn looks_like_call(text: &str, i: usize) -> bool {
         .any(|k| window.contains(k))
 }
 
+// ------------------------------------------------------------------ model-template formats
+
+/// Parses `raw` (at byte `base` of `text`) as a JSON object of arguments.
+fn json_object_args(text: &str, raw: &str, base: usize) -> Result<Arguments, BlockError> {
+    let lead = raw.len() - raw.trim_start().len();
+    let value = json::parse_document(raw.trim()).map_err(|e| json_err(text, &e, base + lead))?;
+    arguments_from(&value).map_err(|(c, m)| malformed(c, m, text, base + lead))
+}
+
+fn invalid_name(text: &str, at: usize) -> BlockError {
+    malformed("tool_call.invalid_name", "tool call name must be a non-empty string", text, at)
+}
+
+/// Ends of a block's content: the earliest of `closes` after `from`, else the
+/// end of the text. Returns `(content_end, next_search_start)`.
+fn block_end(text: &str, from: usize, closes: &[&str]) -> (usize, usize) {
+    closes
+        .iter()
+        .filter_map(|c| text[from..].find(c).map(|r| (from + r, from + r + c.len())))
+        .min()
+        .unwrap_or((text.len(), text.len()))
+}
+
+/// gpt-oss harmony: `<|channel|>commentary to=functions.NAME <|constrain|>json<|message|>{...}<|call|>`.
+/// `to=` may also come before `<|channel|>`; `<|constrain|>` is optional.
+fn parse_harmony(text: &str) -> Option<Result<Vec<ToolCall>, BlockError>> {
+    const TO: &str = "to=functions.";
+    let mut calls = Vec::new();
+    let mut found = false;
+    let mut from = 0;
+    while let Some(rel) = text[from..].find(TO) {
+        let at = from + rel;
+        let name_start = at + TO.len();
+        let name_len =
+            text[name_start..].find(|c: char| c.is_whitespace() || c == '<').unwrap_or(text.len() - name_start);
+        let name = &text[name_start..name_start + name_len];
+        let after_name = name_start + name_len;
+        // Only a call if a `<|message|>` follows within the same header.
+        let Some(msg_rel) = text[after_name..].find("<|message|>") else {
+            from = after_name;
+            continue;
+        };
+        let header = &text[after_name..after_name + msg_rel];
+        if header.contains("<|call|>") || header.contains(TO) || header.contains("<|start|>") {
+            from = after_name;
+            continue;
+        }
+        found = true;
+        if name.is_empty() {
+            return Some(Err(invalid_name(text, name_start)));
+        }
+        let content_start = after_name + msg_rel + "<|message|>".len();
+        let (content_end, next) = block_end(text, content_start, &["<|call|>", "<|end|>", "<|return|>", "<|start|>"]);
+        match json_object_args(text, &text[content_start..content_end], content_start) {
+            Ok(arguments) => calls.push(ToolCall { name: name.to_string(), arguments, format: "harmony" }),
+            Err(e) => return Some(Err(e)),
+        }
+        from = next.max(content_start);
+    }
+    found.then_some(Ok(calls))
+}
+
+/// DeepSeek V3 (`function<｜tool▁sep｜>NAME` + fenced JSON) and V3.1/V3.2
+/// (`NAME<｜tool▁sep｜>{...}`).
+fn parse_deepseek(text: &str) -> Option<Result<Vec<ToolCall>, BlockError>> {
+    const BEGIN: &str = "<｜tool▁call▁begin｜>";
+    const SEP: &str = "<｜tool▁sep｜>";
+    const END: &str = "<｜tool▁call▁end｜>";
+    const SECTION_END: &str = "<｜tool▁calls▁end｜>";
+    let found = blocks(text, BEGIN, &[END, SECTION_END, BEGIN]);
+    if found.is_empty() {
+        return None;
+    }
+    let mut calls = Vec::new();
+    for (start, content_start, content) in found {
+        let Some(sep) = content.find(SEP) else {
+            return Some(Err(malformed(
+                "tool_call.unrecognized",
+                "expected '<｜tool▁sep｜>' after the tool name",
+                text,
+                start,
+            )));
+        };
+        let left = content[..sep].trim();
+        let right_start = content_start + sep + SEP.len();
+        let right = &content[sep + SEP.len()..];
+        let (name, args_raw, args_base) = if left == "function" && !right.trim_start().starts_with('{') {
+            // V3: NAME\n```json\n{...}\n```
+            let r = right.trim_start();
+            let lead = right.len() - r.len();
+            let (name, body) = r.split_once('\n').unwrap_or((r, ""));
+            let body_trim = body.trim();
+            let inner = body_trim
+                .strip_prefix("```")
+                .map(|b| b.strip_prefix("json").unwrap_or(b))
+                .map(|b| b.strip_suffix("```").unwrap_or(b));
+            let Some(inner) = inner else {
+                return Some(Err(malformed(
+                    "tool_call.unrecognized",
+                    "expected a ```json fenced arguments block after the tool name",
+                    text,
+                    right_start + lead,
+                )));
+            };
+            let inner_base = right_start + lead + name.len() + 1 + (body.len() - body.trim_start().len()) + 3;
+            (name.trim(), inner, inner_base)
+        } else {
+            (left, right, right_start)
+        };
+        if name.is_empty() {
+            return Some(Err(invalid_name(text, start)));
+        }
+        match json_object_args(text, args_raw, args_base) {
+            Ok(arguments) => calls.push(ToolCall { name: name.to_string(), arguments, format: "deepseek" }),
+            Err(e) => return Some(Err(e)),
+        }
+    }
+    Some(Ok(calls))
+}
+
+/// Kimi K2: `<|tool_call_begin|>functions.NAME:IDX<|tool_call_argument_begin|>{...}<|tool_call_end|>`.
+fn parse_kimi(text: &str) -> Option<Result<Vec<ToolCall>, BlockError>> {
+    const BEGIN: &str = "<|tool_call_begin|>";
+    const ARGS: &str = "<|tool_call_argument_begin|>";
+    let found = blocks(text, BEGIN, &["<|tool_call_end|>", "<|tool_calls_section_end|>", BEGIN]);
+    if found.is_empty() {
+        return None;
+    }
+    let mut calls = Vec::new();
+    for (start, content_start, content) in found {
+        let Some(sep) = content.find(ARGS) else {
+            return Some(Err(malformed(
+                "tool_call.unrecognized",
+                "expected '<|tool_call_argument_begin|>' after the tool id",
+                text,
+                start,
+            )));
+        };
+        let id = content[..sep].trim();
+        let id = id.strip_prefix("functions.").unwrap_or(id);
+        let name = match id.rsplit_once(':') {
+            Some((n, idx)) if !idx.is_empty() && idx.bytes().all(|b| b.is_ascii_digit()) => n,
+            _ => id,
+        };
+        if name.is_empty() {
+            return Some(Err(invalid_name(text, start)));
+        }
+        let args_start = content_start + sep + ARGS.len();
+        match json_object_args(text, &content[sep + ARGS.len()..], args_start) {
+            Ok(arguments) => calls.push(ToolCall { name: name.to_string(), arguments, format: "kimi" }),
+            Err(e) => return Some(Err(e)),
+        }
+    }
+    Some(Ok(calls))
+}
+
+/// GLM 4.5/4.7: `<tool_call>NAME\n<arg_key>K</arg_key>\n<arg_value>V</arg_value></tool_call>`.
+/// Only claims blocks that contain `<arg_key>` or a bare name, so Qwen3-Coder's
+/// `<function=...>` blocks are not read as GLM calls.
+fn parse_glm(text: &str) -> Option<Result<Vec<ToolCall>, BlockError>> {
+    let mut calls = Vec::new();
+    let mut found = false;
+    for (_, content_start, content) in blocks(text, "<tool_call>", &["</tool_call>"]) {
+        let name_end = content.find(['\n', '<']).unwrap_or(content.len());
+        let name = content[..name_end].trim();
+        let name_ok = !name.is_empty() && !name.contains(|c: char| c.is_whitespace() || "<>{}[]\"'".contains(c));
+        if !name_ok {
+            return None;
+        }
+        found = true;
+        let mut arguments: Arguments = Vec::new();
+        let mut pos = name_end;
+        loop {
+            let rest = &content[pos..];
+            let trimmed = rest.trim_start();
+            if trimmed.is_empty() {
+                break;
+            }
+            let at = content_start + pos + (rest.len() - trimmed.len());
+            let Some(after_open) = trimmed.strip_prefix("<arg_key>") else {
+                return Some(Err(malformed(
+                    "tool_call.unrecognized",
+                    "expected '<arg_key>' inside <tool_call>",
+                    text,
+                    at,
+                )));
+            };
+            let Some(key_len) = after_open.find("</arg_key>") else {
+                return Some(Err(malformed("tool_call.unexpected_end", "missing </arg_key>", text, text.len())));
+            };
+            let key = after_open[..key_len].trim();
+            let after_key = &after_open[key_len + "</arg_key>".len()..];
+            let value_rest = after_key.trim_start();
+            let Some(after_vopen) = value_rest.strip_prefix("<arg_value>") else {
+                return Some(Err(malformed(
+                    "tool_call.unrecognized",
+                    "expected '<arg_value>' after '</arg_key>'",
+                    text,
+                    content_start + content.len() - value_rest.len(),
+                )));
+            };
+            let Some(val_len) = after_vopen.find("</arg_value>") else {
+                return Some(Err(malformed("tool_call.unexpected_end", "missing </arg_value>", text, text.len())));
+            };
+            if key.is_empty() {
+                return Some(Err(malformed("tool_call.unrecognized", "empty <arg_key>", text, at)));
+            }
+            if arguments.iter().any(|(k, _)| k == key) {
+                return Some(Err(malformed(
+                    "tool_call.duplicate_argument",
+                    format!("duplicate argument '{key}'"),
+                    text,
+                    at,
+                )));
+            }
+            let raw = after_vopen[..val_len].trim();
+            let value = json::parse_document(raw).unwrap_or_else(|_| Value::Str(raw.to_string()));
+            arguments.push((key.to_string(), value));
+            pos = content.len() - (after_vopen.len() - val_len - "</arg_value>".len());
+        }
+        calls.push(ToolCall { name: name.to_string(), arguments, format: "glm" });
+    }
+    found.then_some(Ok(calls))
+}
+
+/// Qwen3-Coder: `<tool_call>\n<function=NAME>\n<parameter=K>\nV\n</parameter>\n</function>\n</tool_call>`.
+/// Only claims `<tool_call>` blocks whose content starts with `<function=`.
+/// A value that parses as strict JSON is JSON, anything else is a string;
+/// whitespace around a value is trimmed.
+fn parse_qwen_xml(text: &str) -> Option<Result<Vec<ToolCall>, BlockError>> {
+    const FN_OPEN: &str = "<function=";
+    const FN_CLOSE: &str = "</function>";
+    const P_OPEN: &str = "<parameter=";
+    const P_CLOSE: &str = "</parameter>";
+    let end_err = |msg: &str| malformed("tool_call.unexpected_end", msg.to_string(), text, text.len());
+    let mut calls = Vec::new();
+    let mut found = false;
+    for (_, content_start, content) in blocks(text, "<tool_call>", &["</tool_call>"]) {
+        if !content.trim_start().starts_with(FN_OPEN) {
+            return None;
+        }
+        found = true;
+        let mut rest = content;
+        loop {
+            let trimmed = rest.trim_start();
+            if trimmed.is_empty() {
+                break;
+            }
+            let at = content_start + content.len() - trimmed.len();
+            let Some(after_open) = trimmed.strip_prefix(FN_OPEN) else {
+                return Some(Err(malformed(
+                    "tool_call.unrecognized",
+                    "expected '<function=NAME>' inside <tool_call>",
+                    text,
+                    at,
+                )));
+            };
+            let Some(gt) = after_open.find('>') else {
+                return Some(Err(end_err("unterminated <function=...> tag")));
+            };
+            let name = after_open[..gt].trim();
+            if name.is_empty() {
+                return Some(Err(invalid_name(text, at)));
+            }
+            let mut arguments: Arguments = Vec::new();
+            let mut body = &after_open[gt + 1..];
+            loop {
+                let t = body.trim_start();
+                let here = content_start + content.len() - t.len();
+                if let Some(after) = t.strip_prefix(FN_CLOSE) {
+                    body = after;
+                    break;
+                }
+                let Some(after_p) = t.strip_prefix(P_OPEN) else {
+                    return Some(Err(if t.is_empty() {
+                        end_err("missing </function>")
+                    } else {
+                        malformed(
+                            "tool_call.unrecognized",
+                            "expected '<parameter=NAME>' or '</function>' inside <function>",
+                            text,
+                            here,
+                        )
+                    }));
+                };
+                let Some(pgt) = after_p.find('>') else {
+                    return Some(Err(end_err("unterminated <parameter=...> tag")));
+                };
+                let key = after_p[..pgt].trim();
+                let after_tag = &after_p[pgt + 1..];
+                let Some(val_len) = after_tag.find(P_CLOSE) else {
+                    return Some(Err(end_err("missing </parameter>")));
+                };
+                if key.is_empty() {
+                    return Some(Err(malformed("tool_call.unrecognized", "empty <parameter=> name", text, here)));
+                }
+                if arguments.iter().any(|(k, _)| k == key) {
+                    return Some(Err(malformed(
+                        "tool_call.duplicate_argument",
+                        format!("duplicate argument '{key}'"),
+                        text,
+                        here,
+                    )));
+                }
+                let raw = after_tag[..val_len].trim();
+                let value = json::parse_document(raw).unwrap_or_else(|_| Value::Str(raw.to_string()));
+                arguments.push((key.to_string(), value));
+                body = &after_tag[val_len + P_CLOSE.len()..];
+            }
+            calls.push(ToolCall { name: name.to_string(), arguments, format: "qwen_xml" });
+            rest = body;
+        }
+    }
+    found.then_some(Ok(calls))
+}
+
+/// Formats from other models' chat templates. Tried only after every earlier
+/// format found nothing or failed; the first one whose markers appear decides.
+fn parse_templates(text: &str) -> Option<Result<Vec<ToolCall>, BlockError>> {
+    parse_harmony(text)
+        .or_else(|| parse_deepseek(text))
+        .or_else(|| parse_kimi(text))
+        .or_else(|| parse_glm(text))
+        .or_else(|| parse_qwen_xml(text))
+}
 // ------------------------------------------------------------------ public API
 
 /// Finds every tool call in `text`. Errors if there is none.
 pub fn parse_all(text: &str) -> Result<Vec<ToolCall>, BlockError> {
+    let first = parse_builtin(text);
+    if first.is_ok() {
+        return first;
+    }
+    match parse_templates(text) {
+        Some(r) => r,
+        None => first,
+    }
+}
+
+fn parse_builtin(text: &str) -> Result<Vec<ToolCall>, BlockError> {
     let tagged = find_tagged(text);
     if !tagged.is_empty() {
         let mut calls = Vec::new();
@@ -872,5 +1217,111 @@ mod tests {
         assert!(e.position.is_some());
         assert_eq!(parse_one("Just a normal answer.").unwrap_err().kind, ErrorKind::NoToolCallFound);
         assert_eq!(parse_one(r#"{"name": "Alice", "age": 3}"#).unwrap_err().kind, ErrorKind::NoToolCallFound);
+    }
+
+    fn fmt_calls(text: &str) -> Vec<(String, String, &'static str)> {
+        parse_all(text).unwrap().into_iter().map(|c| (c.name, Value::Object(c.arguments).to_json(), c.format)).collect()
+    }
+
+    #[test]
+    fn harmony_formats() {
+        let a = "<|start|>assistant<|channel|>commentary to=functions.get_weather <|constrain|>json<|message|>{\"city\": \"Paris\"}<|call|>";
+        assert_eq!(fmt_calls(a), vec![("get_weather".into(), r#"{"city": "Paris"}"#.into(), "harmony")]);
+        let b = "<|start|>assistant to=functions.f<|channel|>commentary json<|message|>{\"a\": 1}<|call|><|start|>assistant<|channel|>commentary to=functions.g<|message|>{}<|call|>";
+        let got = fmt_calls(b);
+        assert_eq!(got.len(), 2);
+        assert_eq!((got[0].0.as_str(), got[1].0.as_str()), ("f", "g"));
+        assert_eq!(parse_all("to=functions.f<|message|>{\"a\":").unwrap_err().kind, ErrorKind::Malformed);
+    }
+
+    #[test]
+    fn deepseek_formats() {
+        let v3 = "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>get_weather\n```json\n{\"city\": \"Paris\"}\n```<｜tool▁call▁end｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>time\n```json\n{}\n```<｜tool▁call▁end｜><｜tool▁calls▁end｜>";
+        let got = fmt_calls(v3);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0], ("get_weather".into(), r#"{"city": "Paris"}"#.into(), "deepseek"));
+        let v31 = "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>get_weather<｜tool▁sep｜>{\"city\": \"Paris\"}<｜tool▁call▁end｜><｜tool▁calls▁end｜>";
+        assert_eq!(fmt_calls(v31), vec![("get_weather".into(), r#"{"city": "Paris"}"#.into(), "deepseek")]);
+        assert_eq!(parse_all("<｜tool▁call▁begin｜>f").unwrap_err().kind, ErrorKind::Malformed);
+    }
+
+    #[test]
+    fn kimi_format() {
+        let t = "<|tool_calls_section_begin|><|tool_call_begin|>functions.get_weather:0<|tool_call_argument_begin|>{\"city\": \"Paris\"}<|tool_call_end|><|tool_call_begin|>functions.time:1<|tool_call_argument_begin|>{}<|tool_call_end|><|tool_calls_section_end|>";
+        let got = fmt_calls(t);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0], ("get_weather".into(), r#"{"city": "Paris"}"#.into(), "kimi"));
+        assert_eq!(got[1].0, "time");
+    }
+
+    #[test]
+    fn glm_format() {
+        let t = "<tool_call>get_weather\n<arg_key>city</arg_key>\n<arg_value>Paris</arg_value>\n<arg_key>days</arg_key>\n<arg_value>3</arg_value>\n</tool_call><tool_call>ping</tool_call>";
+        let got = fmt_calls(t);
+        assert_eq!(got[0], ("get_weather".into(), r#"{"city": "Paris", "days": 3}"#.into(), "glm"));
+        assert_eq!(got[1], ("ping".into(), "{}".into(), "glm"));
+        let bad = "<tool_call>f\n<arg_key>a</arg_key>\n<arg_value>x";
+        assert_eq!(parse_all(bad).unwrap_err().kind, ErrorKind::Malformed);
+    }
+
+    #[test]
+    fn qwen_coder_is_not_glm() {
+        let t = "<tool_call>\n<function=f>\n<parameter=a>\n1\n</parameter>\n</function>\n</tool_call>";
+        assert_eq!(fmt_calls(t), vec![("f".into(), r#"{"a": 1}"#.into(), "qwen_xml")]);
+    }
+
+    #[test]
+    fn qwen_xml_format() {
+        let t = "ok <tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n<parameter=opts>\n{\"d\": 2}\n</parameter>\n</function>\n</tool_call>\n<tool_call>\n<function=ping>\n</function>\n</tool_call>";
+        let got = fmt_calls(t);
+        assert_eq!(got[0], ("get_weather".into(), r#"{"city": "Paris", "opts": {"d": 2}}"#.into(), "qwen_xml"));
+        assert_eq!(got[1], ("ping".into(), "{}".into(), "qwen_xml"));
+        let bad = "<tool_call>\n<function=f>\n<parameter=a>\nx\n</function>\n</tool_call>";
+        assert_eq!(parse_all(bad).unwrap_err().kind, ErrorKind::Malformed);
+    }
+
+    #[test]
+    fn qwen_xml_corpus_cases() {
+        let single = "<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n<parameter=days>\n3\n</parameter>\n</function>\n</tool_call>";
+        assert_eq!(
+            fmt_calls(single),
+            vec![("get_weather".into(), r#"{"city": "Paris", "days": 3}"#.into(), "qwen_xml")]
+        );
+        let multi = format!(
+            "{single}\n<tool_call>\n<function=get_time>\n<parameter=tz>\nUTC\n</parameter>\n<parameter=opts>\n{{\"fmt\": \"iso\"}}\n</parameter>\n</function>\n</tool_call>"
+        );
+        let got = fmt_calls(&multi);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[1], ("get_time".into(), r#"{"tz": "UTC", "opts": {"fmt": "iso"}}"#.into(), "qwen_xml"));
+        let bad = "<tool_call>\n<function=get_weather>\n<parameter=city>\nParis";
+        assert_eq!(parse_all(bad).unwrap_err().code, "tool_call.unexpected_end");
+    }
+}
+
+// ------------------------------------------------------------------ resumable stream support
+
+/// The block formats the resumable `ToolCallStream` parses span by span.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlockKind {
+    Hermes,
+    Bracket,
+    Invoke,
+}
+
+/// Parses one tagged block with the same function `parse_all` uses. `text`
+/// ends at the end of the block (or of the buffer, for an unclosed block);
+/// `content_start..content_end` is the block content. For `Invoke`, `start`
+/// is the offset of `<invoke`.
+pub(crate) fn parse_block(
+    kind: BlockKind,
+    text: &str,
+    start: usize,
+    content_start: usize,
+    content_end: usize,
+) -> Result<Vec<ToolCall>, BlockError> {
+    match kind {
+        BlockKind::Hermes => tagged_json(text, &text[content_start..content_end], content_start, "hermes"),
+        BlockKind::Bracket => parse_bracket(text, &text[content_start..content_end], content_start),
+        BlockKind::Invoke => parse_invoke(text, start),
     }
 }
