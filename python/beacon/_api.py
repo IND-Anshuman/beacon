@@ -6,8 +6,21 @@ exception), on every machine. See ``docs/determinism_guarantees.md``.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import copy
 from typing import Any, Iterable, Literal, Mapping, Optional, TypedDict, Union
+
+import beacon_stream as _stream
+from beacon_stream import (
+    Extraction,
+    PartialResult,
+    Repair,
+    RepairResult,
+    ToolCall,
+    extract_json_detailed,
+    parse_partial,
+    parse_tool_call,
+    parse_tool_calls,
+)
 
 from . import _beacon_native as _native
 
@@ -25,6 +38,7 @@ __all__ = [
     "parse_tool_call",
     "parse_tool_calls",
     "ToolCall",
+    "Schema",
     "validate_schema",
     "schema_errors",
     "SchemaViolation",
@@ -116,26 +130,10 @@ def template_variables(source: str) -> list[str]:
 # ---------------------------------------------------------------- extract_json
 
 
-@dataclass(frozen=True)
-class Extraction:
-    """Result of :func:`extract_json_detailed`.
-
-    ``start``/``end`` are code-point offsets of the JSON text in the input;
-    ``source`` is ``"whole"``, ``"fence"`` or ``"inline"``; ``candidates`` is
-    how many JSON values of the requested kind were found.
-    """
-
-    value: Any
-    start: int
-    end: int
-    source: str
-    candidates: int
-
-
 def extract_json(
     text: str,
     *,
-    schema: Optional[Mapping[str, Any]] = None,
+    schema: Optional[SchemaLike] = None,
     select: Select = "first",
     kind: Kind = "auto",
     required: bool = True,
@@ -148,7 +146,8 @@ def extract_json(
 
     Args:
         text: Raw LLM output.
-        schema: If given, the result is checked with :func:`validate_schema`.
+        schema: If given (a dict or a :class:`Schema`), the result is checked
+            with :func:`validate_schema`.
         select: Which value to return when there are several: ``"first"``,
             ``"last"``, ``"largest"`` or ``"only"`` (raise if more than one).
         kind: ``"auto"`` prefers objects and falls back to arrays (so citation
@@ -163,53 +162,16 @@ def extract_json(
     {'intent': 'cancel'}
     """
     _require_str(text, "text")
-    value = _native.extract_json(text, select, kind, bool(required))
+    value = _stream.extract_json(text, select=select, kind=kind, required=required)
     if schema is not None and value is not None:
-        _native.validate_schema(value, schema)
+        _native.validate_schema(value, _native_schema(schema))
     return value
-
-
-def extract_json_detailed(text: str, *, select: Select = "first", kind: Kind = "auto") -> Extraction:
-    """Like :func:`extract_json`, but also report where the JSON was found."""
-    _require_str(text, "text")
-    d = _native.extract_json_detailed(text, select, kind)
-    return Extraction(d["value"], d["start"], d["end"], d["source"], d["candidates"])
 
 
 # ---------------------------------------------------------------- repair
 
 
-@dataclass(frozen=True)
-class Repair:
-    """One change :func:`repair_json` made.
-
-    ``at`` is the code-point offset in the input where the change applied.
-    """
-
-    kind: str
-    at: int
-    detail: str
-
-
-@dataclass(frozen=True)
-class RepairResult:
-    """Result of :func:`repair_json`.
-
-    ``repairs`` lists every change, in order; ``repaired`` is ``True`` when any
-    were made; ``incomplete`` is ``True`` when the input ended before the JSON
-    was complete (truncated output) and the repairer closed it.
-    """
-
-    value: Any
-    repairs: tuple[Repair, ...]
-    incomplete: bool
-
-    @property
-    def repaired(self) -> bool:
-        return bool(self.repairs)
-
-
-def repair_json(text: str, *, schema: Optional[Mapping[str, Any]] = None) -> RepairResult:
+def repair_json(text: str, *, schema: Optional[SchemaLike] = None) -> RepairResult:
     """Repair near-JSON that a model emitted, recording every change.
 
     Unlike :func:`extract_json` (strict, never repairs), this accepts trailing
@@ -239,95 +201,10 @@ def repair_json(text: str, *, schema: Optional[Mapping[str, Any]] = None) -> Rep
     True
     """
     _require_str(text, "text")
-    d = _native.repair_json(text)
-    repairs = tuple(Repair(r["kind"], r["at"], r["detail"]) for r in d["repairs"])
-    result = RepairResult(value=d["value"], repairs=repairs, incomplete=bool(d["incomplete"]))
+    result = _stream.repair_json(text)
     if schema is not None:
-        _native.validate_schema(result.value, schema)
+        _native.validate_schema(result.value, _native_schema(schema))
     return result
-
-
-# ---------------------------------------------------------------- partial / streaming
-
-
-@dataclass(frozen=True)
-class PartialResult:
-    """Result of :func:`parse_partial`.
-
-    ``value`` is the structure parsed so far (truncated containers and strings
-    closed); ``complete`` is ``True`` when the input is already a whole JSON
-    value; ``consumed`` is the number of code points consumed into ``value``.
-    """
-
-    value: Any
-    complete: bool
-    consumed: int
-
-
-def parse_partial(text: str) -> PartialResult:
-    """Parse an incomplete JSON prefix as it streams, into the best value so far.
-
-    For a response that is still arriving, this returns the structure parsed so
-    far with any open containers and strings closed, and reports whether the
-    text is already a whole JSON value. It is strict JSON tolerant of one thing
-    — truncation — and, unlike :func:`repair_json`, makes no other fix-ups and
-    keeps no log. It never raises: text that is not JSON yields ``None`` with
-    ``complete=False``.
-
-    It is stateless: feed each growing buffer in again from the start. Feeding
-    successive prefixes of a value converges to that value at the final prefix.
-
-    Args:
-        text: The bytes decoded so far (a prefix of a JSON value).
-
-    >>> r = parse_partial('{"intent": "canc')
-    >>> r.value
-    {'intent': 'canc'}
-    >>> r.complete
-    False
-    >>> parse_partial('{"ok": true}').complete
-    True
-    """
-    _require_str(text, "text")
-    d = _native.parse_partial(text)
-    return PartialResult(value=d["value"], complete=bool(d["complete"]), consumed=d["consumed"])
-
-
-# ---------------------------------------------------------------- tool calls
-
-
-class ToolCall(TypedDict):
-    name: str
-    arguments: dict[str, Any]
-
-
-def parse_tool_call(text: str) -> ToolCall:
-    """Extract exactly one tool call.
-
-    Supported formats (auto-detected, see ``docs/blocks_reference.md``):
-    Hermes ``<tool_call>``, ``[TOOL_CALL]``, Mistral ``[TOOL_CALLS]``, Llama
-    ``<|python_tag|>``, XML ``<invoke>``, OpenAI/Anthropic JSON shapes, and
-    Python call syntax ``name(key=value)``.
-
-    Raises :class:`NoToolCallFoundError` if there is none and
-    :class:`MalformedOutputError` if there is more than one or it is broken.
-
-    >>> parse_tool_call('Call: search(query="rust async", limit=5)')
-    {'name': 'search', 'arguments': {'query': 'rust async', 'limit': 5}}
-    """
-    _require_str(text, "text")
-    return _native.parse_tool_call(text, False)  # type: ignore[return-value]
-
-
-def parse_tool_calls(text: str, *, include_format: bool = False) -> list[dict[str, Any]]:
-    """Extract every tool call, in text order.
-
-    With ``include_format=True`` each call also has a ``"format"`` key naming
-    the detected format (``"hermes"``, ``"bracket"``, ``"mistral"``,
-    ``"llama"``, ``"xml_invoke"``, ``"json"`` or ``"python"``).
-    """
-    _require_str(text, "text")
-    return _native.parse_tool_calls(text, bool(include_format))
 
 
 # ---------------------------------------------------------------- schema
@@ -339,22 +216,105 @@ class SchemaViolation(TypedDict):
     message: str
 
 
-def validate_schema(instance: Any, schema: Mapping[str, Any]) -> None:
+class Schema:
+    """A JSON Schema checked and compiled once, for repeated validation.
+
+    Accepts a mapping or a Pydantic model class. A bad schema raises
+    :class:`SchemaError` here, not on first use. Pass the object anywhere a
+    schema ``dict`` is accepted (:func:`validate_schema`, :func:`schema_errors`,
+    ``extract_json(schema=)``, ``repair_json(schema=)``); results are identical
+    to passing the dict, but parsing and regex compilation happen only once.
+
+    >>> s = Schema({"type": "object", "required": ["n"]})
+    >>> validate_schema({"n": 1}, s)
+
+    ``dialect`` and ``assert_formats`` are as for :func:`validate_schema` and
+    are fixed at compile time.
+    """
+
+    __slots__ = ("_schema", "_compiled", "_dialect", "_assert_formats")
+
+    def __init__(self, schema: Any, *, dialect: str = "beacon", assert_formats: bool = False) -> None:
+        from ._schema import _as_schema
+
+        self._schema: dict[str, Any] = copy.deepcopy(_as_schema(schema) if not isinstance(schema, bool) else schema)  # type: ignore[assignment]
+        self._compiled = _native.CompiledSchema(self._schema, dialect, assert_formats)
+        self._dialect = dialect
+        self._assert_formats = assert_formats
+
+    @property
+    def schema(self) -> dict[str, Any]:
+        """A copy of the schema this was compiled from."""
+        return copy.deepcopy(self._schema)
+
+    @property
+    def dialect(self) -> str:
+        """The dialect this was compiled with (``"beacon"`` or ``"2020-12"``)."""
+        return self._dialect
+
+    @property
+    def assert_formats(self) -> bool:
+        """Whether ``format`` is asserted."""
+        return self._assert_formats
+
+    def __repr__(self) -> str:
+        options = ""
+        if self._dialect != "beacon":
+            options += f", dialect={self._dialect!r}"
+        if self._assert_formats:
+            options += ", assert_formats=True"
+        return f"Schema({self._schema!r}{options})"
+
+
+SchemaLike = Union[Mapping[str, Any], Schema]
+
+
+def _native_schema(schema: Any) -> Any:
+    return schema._compiled if isinstance(schema, Schema) else schema
+
+
+def _check_options(schema: Any, dialect: str, assert_formats: bool) -> None:
+    """A compiled :class:`Schema` keeps its own options; refuse conflicting ones."""
+    if isinstance(schema, Schema) and (dialect, assert_formats) not in (
+        ("beacon", False),
+        (schema.dialect, schema.assert_formats),
+    ):
+        raise ValueError(
+            f"this Schema was compiled with dialect={schema.dialect!r}, assert_formats={schema.assert_formats}; "
+            "pass the options to Schema(...) instead"
+        )
+
+
+def validate_schema(
+    instance: Any, schema: SchemaLike, *, dialect: str = "beacon", assert_formats: bool = False
+) -> None:
     """Validate ``instance`` against a JSON Schema. Returns ``None`` if valid.
 
     Strict: values are never coerced (``"42"`` is not a number). Raises
     :class:`SchemaValidationError` listing every violation in a fixed order,
     or :class:`SchemaError` if the schema uses an unsupported keyword.
 
+    ``dialect="beacon"`` (the default) rejects keywords beacon does not
+    implement; ``dialect="2020-12"`` treats them as annotations, reads
+    ``pattern`` as ECMA-262 (with a deterministic step limit) and adds
+    ``$anchor`` and ``unevaluatedItems``. ``x-*`` keys are annotations in both.
+    ``assert_formats=True`` checks ``format`` for date, time, date-time, email,
+    ipv4, ipv6, uuid, uri and json-pointer. Any other dialect raises
+    ``ValueError``.
+
     >>> schema = {"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]}
     >>> validate_schema({"n": 1}, schema)
     """
-    _native.validate_schema(instance, schema)
+    _check_options(schema, dialect, assert_formats)
+    _native.validate_schema(instance, _native_schema(schema), dialect, assert_formats)
 
 
-def schema_errors(instance: Any, schema: Mapping[str, Any]) -> list[SchemaViolation]:
+def schema_errors(
+    instance: Any, schema: SchemaLike, *, dialect: str = "beacon", assert_formats: bool = False
+) -> list[SchemaViolation]:
     """Return the violations :func:`validate_schema` would raise (``[]`` if valid)."""
-    return _native.schema_errors(instance, schema)  # type: ignore[return-value]
+    _check_options(schema, dialect, assert_formats)
+    return _native.schema_errors(instance, _native_schema(schema), dialect, assert_formats)  # type: ignore[return-value]
 
 
 # ---------------------------------------------------------------- normalize / hash
