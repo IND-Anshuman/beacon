@@ -1,0 +1,92 @@
+name: Bench regression gate
+
+# Runs the beacon-core criterion benches on the PR's base and on the PR, and
+# fails if any bench is more than 25% slower (median). Both runs share one
+# runner and one target dir, so the comparison is like for like. Benches over
+# the threshold are re-run once (base and head) and only fail if they exceed it
+# again. The /1MB benches are informational (known quadratic paths, see 2.2).
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+  CRITERION_HOME: ${{ github.workspace }}/target/criterion
+
+jobs:
+  bench:
+    name: criterion base vs head (fail if > 25% slower)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out the head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: head
+      - name: Check out the base
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch; toolchain pinned below
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: head -> ../target
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      # The head's generator writes the inputs for both trees, so base and head
+      # bench byte-identical files (and a base without the script still works).
+      - name: Generate the bench fixtures (deterministic, not committed)
+        run: |
+          python head/benches/make_fixtures.py --out head/benches/fixtures
+          python head/benches/make_fixtures.py --out base/benches/fixtures
+      # rust-cache restores target/, which holds criterion data from old runs.
+      - name: Remove stale criterion data
+        run: rm -rf "$CRITERION_HOME"
+      - name: Bench the base
+        working-directory: base
+        run: cargo bench -p beacon-core --benches -- --save-baseline base
+      - name: Bench the head
+        working-directory: head
+        run: cargo bench -p beacon-core --benches -- --save-baseline head
+      - name: Install critcmp
+        run: cargo install critcmp --version 0.1.8 --locked
+      # Display only (critcmp has no failing exit status); the gate steps decide.
+      # `|| true`: critcmp errors when the base has no benches yet.
+      - name: Compare (critcmp, changes over 25% shown)
+        run: critcmp base head --threshold 25 || true
+      # Pass 1 never fails on a regression; it lists the benches over 25%.
+      - name: Gate, first pass (collect benches over 25% slower)
+        run: python head/benches/bench_gate.py --criterion-dir "$CRITERION_HOME" --base base --head head --threshold 25 --candidates-out retry.txt
+      # Pass 2: re-run only those benches (exact id match), base then head.
+      - name: Re-run the benches that exceeded the threshold
+        run: |
+          if [ -s retry.txt ]; then
+            while IFS= read -r id; do
+              echo "::group::re-run $id"
+              (cd base && cargo bench -p beacon-core --benches -- --exact "$id" --save-baseline base)
+              (cd head && cargo bench -p beacon-core --benches -- --exact "$id" --save-baseline head)
+              echo "::endgroup::"
+            done < retry.txt
+          else
+            echo "nothing to re-run"
+          fi
+      - name: Gate, second pass (fail if a re-run bench is still more than 25% slower)
+        run: |
+          if [ -s retry.txt ]; then
+            python head/benches/bench_gate.py --criterion-dir "$CRITERION_HOME" --base base --head head --threshold 25 --only-from retry.txt
+          else
+            echo "no bench more than 25% slower"
+          fi

@@ -1,0 +1,85 @@
+name: Fuzz (nightly)
+
+# Every cargo-fuzz target in fuzz/ for 10 minutes each. A crash uploads the
+# crashing inputs as an artifact and opens (or comments on) an issue labelled
+# `fuzz`. PRs run a 30-second smoke per target in ci.yml instead.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    name: fuzz ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - json
+          - partial
+          - repair
+          - extract_json
+          - parse_tool_calls
+          - stream_json
+          - stream_tool_calls
+          - validate_schema
+          - ecma_regex
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch; toolchain input selects nightly
+        with:
+          toolchain: nightly
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: fuzz
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --version 0.13.2 --locked
+      - name: Fuzz for 10 minutes
+        id: fuzz
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set +e
+          cargo +nightly fuzz run "$TARGET" -- -max_total_time=600
+          status=$?
+          if compgen -G "fuzz/artifacts/$TARGET/*" > /dev/null; then
+            echo "crashed=true" >> "$GITHUB_OUTPUT"
+          fi
+          exit $status
+      - name: Upload the crashing inputs
+        if: failure() && steps.fuzz.outputs.crashed == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}/
+          retention-days: 30
+      - name: Open an issue labelled fuzz
+        if: failure() && steps.fuzz.outputs.crashed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ matrix.target }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create fuzz --repo "$GITHUB_REPOSITORY" --color B60205 \
+            --description "Found by the nightly fuzzer" 2>/dev/null || true
+          title="fuzz: crash in target $TARGET"
+          body=$(printf '%s\n\n%s\n\n%s\n' \
+            "The nightly fuzzer found a crash in \`$TARGET\` on ${GITHUB_SHA}." \
+            "Run: $RUN_URL (artifact \`fuzz-crash-$TARGET\` holds the inputs)." \
+            "Reproduce: \`cargo +nightly fuzz run $TARGET fuzz/artifacts/$TARGET/<file>\`")
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --label fuzz --state open \
+            --search "\"$title\" in:title" --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --label fuzz --title "$title" --body "$body"
+          fi

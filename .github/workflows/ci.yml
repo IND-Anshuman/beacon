@@ -41,10 +41,43 @@ jobs:
       # beacon-js and beacon-wasm are excluded from the workspace (own release
       # profiles), so the workspace-level fmt above does not see them.
       - run: cargo fmt --check --manifest-path crates/beacon-js/Cargo.toml
+      - run: cargo fmt --check --manifest-path crates/beacon-stream-js/Cargo.toml
       - run: cargo fmt --check --manifest-path crates/beacon-wasm/Cargo.toml
+      - run: cargo fmt --check --manifest-path fuzz/Cargo.toml
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo clippy --all-targets --no-default-features -- -D warnings
+      - name: Differential oracle (boon) over the JSON-Schema-Test-Suite instances
+        run: cargo test -p beacon-core --test oracle_boon
+      - run: cargo test -p beacon-core --no-default-features --features engine
+      - run: cargo test -p beacon-core --no-default-features --features blocks
+      - run: cargo clippy -p beacon-core --no-default-features --features engine --all-targets -- -D warnings
+      - run: cargo clippy -p beacon-core --no-default-features --features blocks --all-targets -- -D warnings
+      - name: engine pulls no regex or Unicode tables
+        run: |
+          ! cargo tree -p beacon-core -e normal --no-default-features --features engine | grep -E 'regex|aho-corasick|unicode-normalization|blake3'
       - run: cargo test --no-default-features
+      # ---- fuzz smoke (PRs): 30 s per cargo-fuzz target; nightly in fuzz.yml ----
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch; toolchain input selects nightly
+        if: github.event_name == 'pull_request'
+        with:
+          toolchain: nightly
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.event_name == 'pull_request'
+        with:
+          workspaces: fuzz
+      - name: Install cargo-fuzz
+        if: github.event_name == 'pull_request'
+        run: cargo install cargo-fuzz --version 0.13.2 --locked
+      - name: Fuzz smoke (30 s per target)
+        if: github.event_name == 'pull_request'
+        run: |
+          targets=$(cargo +nightly fuzz list)
+          test -n "$targets"
+          for target in $targets; do
+            echo "::group::fuzz $target"
+            cargo +nightly fuzz run "$target" -- -max_total_time=30
+            echo "::endgroup::"
+          done
 
   python:
     name: Python ${{ matrix.python }} on ${{ matrix.os }}
@@ -67,12 +100,21 @@ jobs:
         shell: bash
         run: |
           python -m pip install --upgrade pip maturin pytest pyyaml pydantic
-          maturin build --release --out dist
-          python -m pip install dist/*.whl
+          python scripts/dev_install.py --release
       - name: Tests (snapshots must match byte for byte on every OS)
-        run: python -m pytest -p no:cacheprovider
+        run: python -m pytest -p no:cacheprovider --ignore=tests/test_json_schema_suite.py --ignore=tests/test_schema_oracle.py
+      # Ubuntu + Python 3.12 only, to keep the matrix fast.
+      - name: JSON-Schema-Test-Suite (draft 2020-12) and the jsonschema oracle
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: |
+          python -m pip install "jsonschema==4.26.0" "hypothesis==6.170.14"
+          python -m pytest -p no:cacheprovider tests/test_json_schema_suite.py tests/test_schema_oracle.py
       - name: Overhead benchmark (< 0.5 ms per block)
         run: python benches/determinism_overhead.py --number 500
+      - name: Import-time gate (target 40 ms; gate 80 ms median)
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        # target 40 ms (docs); gate at 80 until the first ubuntu/3.12 measurement is recorded
+        run: python benches/import_time.py --max-ms 80
 
   locale:
     name: Locale independence (LANG=C)
@@ -91,8 +133,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: |
           python -m pip install maturin pytest pyyaml pydantic
-          maturin build --release --out dist
-          python -m pip install dist/*.whl
+          python scripts/dev_install.py --release
           python -X utf8 -m pytest -p no:cacheprovider
 
   js:
@@ -110,6 +151,7 @@ jobs:
           workspaces: |
             .
             crates/beacon-js
+            crates/beacon-stream-js
       # Prebuilt wasm-bindgen CLI; version MUST match the `wasm-bindgen` crate
       # pinned in crates/beacon-js/Cargo.toml (=0.2.130).
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
@@ -126,18 +168,58 @@ jobs:
         working-directory: crates/beacon-js
       - name: Build the npm package (wasm + bindings)
         run: node crates/beacon-js/build.mjs
-      - name: Node ESM smoke test
-        run: node crates/beacon-js/test/smoke.mjs
-      - name: Node streaming and Vercel adapter tests
+      # ---- slim npm package `beacon-stream` (engine feature only) ----
+      - name: Install binaryen (wasm-opt)
+        run: sudo apt-get install -y binaryen
+      - name: Clippy (beacon-stream-js, wasm target)
+        run: cargo clippy --target wasm32-unknown-unknown --all-targets -- -D warnings
+        working-directory: crates/beacon-stream-js
+      - name: Build the slim npm package (wasm + bindings + wasm-opt -Oz)
+        run: node crates/beacon-stream-js/build.mjs
+      - name: Slim package tests on Node 22 (ESM smoke, streaming, CJS)
         run: |
+          node crates/beacon-stream-js/test/smoke.mjs
+          node crates/beacon-stream-js/test/streaming.test.mjs
+          node crates/beacon-stream-js/test/cjs.test.cjs
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "20.19"
+      - name: Slim package CJS test on Node 20.19 (require(esm) floor)
+        run: node crates/beacon-stream-js/test/cjs.test.cjs
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Slim package smoke test under Bun
+        run: bun run crates/beacon-stream-js/test/smoke.mjs
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+      - name: Slim package smoke test under Deno
+        run: deno run --allow-read crates/beacon-stream-js/test/smoke.mjs
+      - name: Pack the slim npm package and check its size budget
+        run: |
+          (cd crates/beacon-stream-js/pkg && npm pack)
+          python scripts/check_sizes.py --slim-npm crates/beacon-stream-js/pkg/beacon-stream-*.tgz
+      # ---- `llm-beacon` (npm) depends on `beacon-stream`: link the local build ----
+      - name: Link the slim package into llm-beacon (npm package)
+        run: |
+          cd crates/beacon-js/pkg
+          npm install --no-save ../../beacon-stream-js/pkg
+      - name: llm-beacon tests (ESM smoke, streaming, Vercel adapter)
+        run: |
+          node crates/beacon-js/test/smoke.mjs
           node crates/beacon-js/test/streaming.test.mjs
           node crates/beacon-js/test/vercel.test.mjs
+      - name: Pack llm-beacon and report its size (target < 350 KB, not a gate)
+        run: |
+          (cd crates/beacon-js/pkg && npm pack)
+          python scripts/check_sizes.py --full-npm crates/beacon-js/pkg/llm-beacon-*.tgz
       - name: Build and install the wheel (for the parity corpus)
         shell: bash
         run: |
           python -m pip install --upgrade pip maturin pytest
-          maturin build --release --out dist
-          python -m pip install dist/*.whl
+          python scripts/dev_install.py --release
       - name: Cross-language conformance (Python and JavaScript vs the golden corpus)
         run: python -m pytest -p no:cacheprovider tests/test_conformance.py
       - name: Build the C ABI (beacon-ffi) shared library
@@ -159,8 +241,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: |
           python -m pip install maturin pytest pyyaml
-          maturin build --release --out dist
-          python -m pip install dist/*.whl "langchain-core>=1" "llama-index-core>=0.14" "pydantic-ai-slim>=2" "dspy>=3" openai
+          python scripts/dev_install.py --release
+          python -m pip install "langchain-core>=1" "llama-index-core>=0.14" "pydantic-ai-slim>=2" "dspy>=3" openai anthropic google-genai litellm
       - run: python -m pytest -p no:cacheprovider tests/test_integration_*.py
       - name: Examples run offline
         env:
@@ -168,3 +250,28 @@ jobs:
         run: |
           for f in examples/0[1-7]_*.py; do echo "::group::$f"; python "$f"; echo "::endgroup::"; done
           python -m pytest -p no:cacheprovider examples/08_snapshot_testing_your_app.py
+
+  cargo-deny:
+    name: Dependency policy (cargo-deny)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: cargo deny (workspace)
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+      # beacon-js and beacon-stream-js are outside the workspace (own lockfiles).
+      - name: cargo deny (beacon-js)
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: crates/beacon-js/Cargo.toml
+          command: check
+      - name: cargo deny (beacon-stream-js)
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: crates/beacon-stream-js/Cargo.toml
+          command: check
