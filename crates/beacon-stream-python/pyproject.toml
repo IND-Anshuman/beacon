@@ -1,0 +1,42 @@
+[build-system]
+requires = ["maturin>=1.9.4,<2"]
+build-backend = "maturin"
+
+[project]
+name = "beacon-stream"
+version = "2.2.0"
+description = "The streaming JSON and tool-call engine behind llm-beacon: extract, repair and incrementally parse JSON and tool calls from LLM output. Rust core, deterministic, no dependencies."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Anshuman Singh" }]
+keywords = ["llm", "json", "streaming", "tool-calling", "repair", "determinism", "pyo3"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://www.anshumanbuilds.dev/beacon/"
+Repository = "https://github.com/IND-Anshuman/beacon"
+Issues = "https://github.com/IND-Anshuman/beacon/issues"
+Changelog = "https://github.com/IND-Anshuman/beacon/blob/main/CHANGELOG.md"
+
+[tool.maturin]
+manifest-path = "Cargo.toml"
+python-source = "python"
+module-name = "beacon_stream._native"
+features = ["python"]

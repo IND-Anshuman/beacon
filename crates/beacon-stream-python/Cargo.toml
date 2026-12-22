@@ -1,0 +1,29 @@
+[package]
+name = "beacon-stream-python"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "PyO3 bindings for beacon-core's engine feature; ships as the slim beacon-stream PyPI wheel (native module beacon_stream._native)."
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["python"]
+# The PyO3 bindings. Disable (`--no-default-features`) to type-check the
+# binding layer without a Python interpreter.
+python = ["dep:pyo3", "dep:beacon-pyconv", "beacon-pyconv/python"]
+
+[dependencies]
+# Only the engine feature: no regex, no Unicode tables, no hashing.
+beacon-core = { path = "../beacon-core", default-features = false, features = ["engine"] }
+beacon-pyconv = { path = "../beacon-pyconv", default-features = false, optional = true }
+pyo3 = { version = "0.30", features = ["abi3-py310"], optional = true }
+
+[lints]
+workspace = true
