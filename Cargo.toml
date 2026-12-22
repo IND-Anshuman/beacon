@@ -1,15 +1,22 @@
 [workspace]
 resolver = "3"
-members = ["crates/beacon-core", "crates/beacon-python", "crates/beacon-ffi"]
+members = [
+    "crates/beacon-core",
+    "crates/beacon-pyconv",
+    "crates/beacon-python",
+    "crates/beacon-stream-python",
+    "crates/beacon-ffi",
+]
 # beacon-wasm targets wasm32 and keeps its own size-tuned [profile.release]
 # (opt-level = "z", panic = "abort", strip). Cargo only honours [profile.*] at
 # the workspace root, so a shared profile would either bloat the Python wheel or
 # de-tune the playground wasm. It is excluded to preserve both; it still
 # path-depends on beacon-core.
-exclude = ["crates/beacon-wasm", "crates/beacon-js"]
+# fuzz holds the cargo-fuzz targets (nightly only; its own workspace).
+exclude = ["crates/beacon-wasm", "crates/beacon-js", "crates/beacon-stream-js", "fuzz"]
 
 [workspace.package]
-version = "2.0.0"
+version = "2.2.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"

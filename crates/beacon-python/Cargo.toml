@@ -17,10 +17,11 @@ crate-type = ["cdylib", "rlib"]
 default = ["python"]
 # The PyO3 bindings. Disable (`--no-default-features`) to type-check the
 # binding layer without a Python interpreter.
-python = ["dep:pyo3"]
+python = ["dep:pyo3", "dep:beacon-pyconv", "beacon-pyconv/python"]
 
 [dependencies]
-beacon-core = { path = "../beacon-core" }
+beacon-core = { path = "../beacon-core", default-features = false, features = ["blocks", "ecma-regex"] }
+beacon-pyconv = { path = "../beacon-pyconv", default-features = false, features = ["blocks"], optional = true }
 pyo3 = { version = "0.30", features = ["abi3-py310"], optional = true }
 
 [lints]

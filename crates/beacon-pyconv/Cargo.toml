@@ -1,0 +1,25 @@
+[package]
+name = "beacon-pyconv"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Shared PyO3 conversions (Python objects <-> beacon values, BlockError -> exception) for the beacon Python bindings."
+publish = false
+
+[features]
+default = ["python"]
+# The PyO3 conversions. Disable (`--no-default-features`) to type-check the
+# workspace without a Python interpreter.
+python = ["dep:pyo3"]
+# Conversions that need the blocks half of beacon-core (schema validation).
+blocks = ["beacon-core/blocks"]
+
+[dependencies]
+beacon-core = { path = "../beacon-core", default-features = false, features = ["engine"] }
+pyo3 = { version = "0.30", features = ["abi3-py310"], optional = true }
+
+[lints]
+workspace = true

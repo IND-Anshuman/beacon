@@ -5,11 +5,11 @@ build-backend = "maturin"
 [project]
 # PyPI distribution name ("beacon" is taken). The import name is still `beacon`.
 name = "llm-beacon"
-version = "2.0.0"
+version = "2.2.0"
 description = "Turn messy LLM output into validated, testable data: strict JSON extraction, tool-call parsing, JSON Schema validation, PII and secret redaction, streaming parsers and snapshot tests. Rust core, deterministic, with 18 framework integrations."
 readme = "README.md"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
 requires-python = ">=3.10"
 authors = [{ name = "Anshuman Singh" }]
 keywords = ["llm", "determinism", "json", "json-schema", "snapshot-testing", "prompt", "tool-calling", "pyo3"]
@@ -30,7 +30,7 @@ classifiers = [
     "Topic :: Software Development :: Testing",
     "Typing :: Typed",
 ]
-dependencies = []
+dependencies = ["beacon-stream==2.2.0"]
 
 [project.optional-dependencies]
 openai = ["openai>=1.40"]
@@ -51,7 +51,7 @@ autogen = ["autogen-agentchat>=0.4"]
 crewai = ["crewai>=0.70"]
 agno = ["agno>=1.0"]
 semantic-kernel = ["semantic-kernel>=1.0"]
-test = ["pytest>=8", "pyyaml>=6", "hypothesis>=6"]
+test = ["pytest>=8", "pyyaml>=6", "hypothesis>=6", "jsonschema>=4.23,<5"]
 
 [project.urls]
 Homepage = "https://www.anshumanbuilds.dev/beacon/"
@@ -72,7 +72,7 @@ manifest-path = "crates/beacon-python/Cargo.toml"
 python-source = "python"
 module-name = "beacon._beacon_native"
 features = ["python"]
-include = [{ path = "LICENSE", format = "sdist" }]
+include = [{ path = "LICENSE", format = "sdist" }, { path = "THIRD_PARTY_NOTICES", format = "sdist" }]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -88,4 +88,4 @@ select = ["E", "F", "W", "B", "I"]
 ignore = ["E501"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["beacon", "conftest"]
+known-first-party = ["beacon", "beacon_stream", "conftest"]
