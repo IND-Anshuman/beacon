@@ -26,7 +26,7 @@ parse_tool_calls(text, *, include_format=False) -> list[dict]
 
 ## Formats and detection order
 
-Formats are tried in three tiers; **the first tier that finds anything wins**:
+Formats are tried in tiers; **the first tier that finds anything wins**. Tier 4 (model chat templates) is tried only when tiers 1 to 3 found nothing or failed, so every input that parsed before parses identically:
 
 | Tier | Format id | Example |
 | --- | --- | --- |
@@ -37,8 +37,13 @@ Formats are tried in three tiers; **the first tier that finds anything wins**:
 | | `xml_invoke` | `<invoke name="f"><parameter name="k">v</parameter></invoke>` |
 | 2 · JSON | `json` | OpenAI and Anthropic shapes, bare or fenced (see below) |
 | 3 · call syntax | `python` | `search(query="rust", limit=5)` |
+| 4 model templates | `harmony` | gpt-oss: `<\|channel\|>commentary to=functions.f <\|constrain\|>json<\|message\|>{...}<\|call\|>` |
+|  | `deepseek` | DeepSeek V3: `<｜tool▁call▁begin｜>function<｜tool▁sep｜>f` + fenced JSON; V3.1/V3.2: `<｜tool▁call▁begin｜>f<｜tool▁sep｜>{...}<｜tool▁call▁end｜>` |
+|  | `kimi` | Kimi K2: `<\|tool_call_begin\|>functions.f:0<\|tool_call_argument_begin\|>{...}<\|tool_call_end\|>` |
+|  | `glm` | GLM 4.5/4.7: `<tool_call>f<arg_key>k</arg_key><arg_value>v</arg_value></tool_call>` |
+|  | `qwen_xml` | Qwen3-Coder: `<tool_call>\n<function=f>\n<parameter=k>\nv\n</parameter>\n</function>\n</tool_call>` (one or more per message; a value that parses as JSON is JSON, else a string; whitespace around values is trimmed) |
 
-Within the tagged tier, calls are returned in text order. Pass `include_format=True` to see which format matched.
+Within the tagged tier, calls are returned in text order. In tier 4 the first format whose markers appear decides, in the order listed. MiniMax M2, Granite and Llama 4 pythonic output already parse through the `xml_invoke`, `json` and `python` formats. Pass `include_format=True` to see which format matched.
 
 ### JSON shapes
 

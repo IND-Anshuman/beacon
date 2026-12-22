@@ -37,6 +37,20 @@ It **never raises** on content (only `TypeError` on a non-`str`): text that is n
 | `value` | The structure parsed so far, with truncated containers and strings closed. |
 | `complete` | `True` iff the whole input is one JSON value (ignoring trailing whitespace). |
 | `consumed` | How many code points were consumed into `value`. |
+| `in_progress` (JS `inProgress`) | JSON Pointers of the values that may still change: the open containers from the root down, then a cut-off string or a number touching the end of the text. Empty when `complete`. A value not listed is final. |
+
+```python
+>>> parse_partial('{"title": "Done", "body": "Hel').in_progress
+('', '/body')
+```
+
+## Promises
+
+These are tested and fuzzed:
+
+- An unfinished value is never reported as final: `complete` stays `False` until the whole value has arrived, and `in_progress` lists every value that may still change.
+- It never invents structure: text that is not JSON gives `None`, never `{}`.
+- Total work is linear in the input length.
 
 <Aside type="note">
 `parse_partial` is **stateless**: feed each growing buffer in again from the start. Feeding successive prefixes of a serialized value yields partial values that converge to that value at the final prefix — the property the fuzz tests check.

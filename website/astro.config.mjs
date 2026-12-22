@@ -54,6 +54,10 @@ export default defineConfig({
           ],
         },
         {
+          label: 'Guides',
+          items: ['guides/migrating-from-partial-json'],
+        },
+        {
           label: 'Guarantees',
           items: ['guarantees/determinism', 'guarantees/errors', 'guarantees/overhead', 'guarantees/conformance'],
         },
@@ -66,6 +70,7 @@ export default defineConfig({
             'recipes/trailing-comma',
             'recipes/truncated-output',
             'recipes/stream-results',
+            'recipes/stream-tool-calls-to-ui',
             'recipes/tool-args-as-string',
             'recipes/unknown-tool',
             'recipes/useless-schema-error',
@@ -87,8 +92,10 @@ export default defineConfig({
           items: [
             'blocks/template',
             'blocks/extract-json',
+            'blocks/repair-json',
             'blocks/parse-partial',
             'blocks/streaming',
+            'blocks/provider-tool-calls',
             'blocks/parse-tool-call',
             'blocks/validate-schema',
             'blocks/normalize',

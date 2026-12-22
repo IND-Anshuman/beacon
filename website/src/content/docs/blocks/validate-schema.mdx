@@ -43,11 +43,38 @@ beacon implements the JSON Schema 2020-12 subset that LLM apps use, including ev
 
 `$ref` (local `#…` pointers), `$defs`, `definitions`, `type`, `enum`, `const`, `minLength`, `maxLength`, `pattern`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `minItems`, `maxItems`, `uniqueItems`, `prefixItems`, `items`, `contains`, `minContains`, `maxContains`, `required`, `dependentRequired`, `minProperties`, `maxProperties`, `propertyNames`, `properties`, `patternProperties`, `additionalProperties`, `allOf`, `anyOf`, `oneOf`, `not`, `if`/`then`/`else`, and boolean schemas.
 
-Annotations are ignored: `title`, `description`, `default`, `examples`, `format`, `deprecated`, `readOnly`, `writeOnly`, `$schema`, `$id`, `$comment`, `$anchor`, `contentEncoding`, `contentMediaType`, `contentSchema`, `discriminator`, `$vocabulary`.
+Annotations are ignored: `title`, `description`, `default`, `examples`, `format`, `deprecated`, `readOnly`, `writeOnly`, `$schema`, `$id`, `$comment`, `$anchor`, `contentEncoding`, `contentMediaType`, `contentSchema`, `discriminator`, `$vocabulary`, and (since 2.1) every vendor key starting with `x-`.
 
 <Aside type="caution" title="Unknown keywords are errors">
-Any other keyword raises `SchemaError`, and the whole schema is checked **before** validation, so a bad schema fails for every instance. A typo like `"minLenght"` is reported instead of being silently ignored.
+Under the default `dialect="beacon"`, any other keyword raises `SchemaError`, and the whole schema is checked **before** validation, so a bad schema fails for every instance. As part of the `x-*` change, a `$ref` into a subtree under an `x-*` key is checked and compiled the same way (under 2020-12 so is a `$ref` into any position the check skips, such as OpenAPI's `components`). Under the default dialect other schemas keep their 2.0 results. A typo like `"minLenght"` is reported instead of being silently ignored. OpenAPI's `nullable` raises `SchemaError` with code `schema.nullable` in both dialects; the message gives the JSON Schema form, such as `{"type": ["string", "null"]}`.
 </Aside>
+
+## Options
+
+```python
+validate_schema(instance, schema, *, dialect="beacon", assert_formats=False)
+schema_errors(instance, schema, *, dialect="beacon", assert_formats=False)
+Schema(schema, *, dialect="beacon", assert_formats=False)
+```
+
+In JavaScript pass `{dialect: '2020-12', assertFormats: true}` as the last argument (or to `new Schema(s, opts)`). Any other dialect name raises a plain `ValueError` in Python (it has no `.code`) and throws a `BeaconError` with code `schema.invalid_dialect` in JavaScript.
+
+**`dialect="2020-12"`** follows draft 2020-12 more closely:
+
+- Unknown keywords are annotations instead of errors. `$dynamicRef` is still rejected.
+- `pattern` and `patternProperties` are ECMA-262 regexes with the `u` flag: look-around, backreferences and `\p{…}` work, and `\d`/`\w` are ASCII-only as in JavaScript. The `u` flag also applies JavaScript's strict escape rules: identity escapes such as `\:` are rejected with `SchemaError` (write `:` or `\x3a`).
+- `$ref: "#name"` resolves a `$anchor`. Anchor names are global to the document: a duplicate anywhere raises `SchemaError`.
+- A local `$ref` fragment is percent-decoded before it is read as a JSON Pointer (RFC 6901 §6): `#/$defs/percent%25field` finds the key `percent%field`.
+- `$id` does not change the base URI for `$ref`; refs that rely on it are unsupported.
+- `unevaluatedItems` is supported.
+
+<Aside type="note" title="ECMA patterns have a step limit">
+A `dialect="2020-12"` pattern longer than 1,000 characters, or one that needs more than 10,000,000 regex engine steps on a single string, raises `SchemaError` with code `schema.pattern_limit`. The limit counts steps and never reads a clock, so `^(a+)+$` on `"aaa…a!"` fails the same way on every run and machine instead of hanging. A step is one executed instruction, one start position tried, or one character scanned or compared; lookarounds, successful or not, count like any other work. The budget is per string and per pattern, and backtracking memory is bounded by it. An `$anchor` inside a skipped subtree (`x-*`, unknown keywords) cannot be a `$ref` target. The engine and its step counts are frozen within a minor version.
+</Aside>
+
+**Conformance.** `dialect="2020-12"` runs the official [JSON-Schema-Test-Suite](https://github.com/json-schema-org/JSON-Schema-Test-Suite) (draft 2020-12, top-level files, commit `2196a531f341776adcf2e32601621d6db5c03c15`) in CI: **1,145 of 1,265 tests pass (90.5%)**. The other 120 are skipped for two documented limits: `$dynamicRef` (not implemented, 44 tests) and 76 tests that need `$id`-based reference resolution or another document. Of those 76, 38 are same-document refs addressed by `$id` or URN. The other 38 refer to another document: 31 in `refRemote.json`, plus the 2020-12 metaschema (`defs.json`, `ref.json`), a detached `$dynamicAnchor` document (`dynamicRef.json`) and a custom `$schema` metaschema (`vocabulary.json`). `$id` base-URI resolution is not implemented in 2.1. Two independent oracles agree with beacon on the same schemas: `jsonschema` (Python, hypothesis-generated instances) and `boon` (Rust). The one known disagreement is `multipleOf` on floats beyond 2^53, which beacon reads as the decimal the number is written as.
+
+**`format`** is an annotation by default, so `{"type": "string", "format": "email"}` accepts any string. `assert_formats=True` (either dialect) checks `date`, `time`, `date-time`, `email`, `ipv4`, `ipv6`, `uuid`, `uri` and `json-pointer` with ASCII checks that follow their RFCs; other formats are accepted.
 
 ## Error order
 
@@ -69,7 +96,7 @@ Otherwise you get one summary error: `value does not match any of the 2 subschem
 ## Details
 
 - String lengths count code points.
-- `pattern` uses Rust regex syntax (no look-around or backreferences) and is unanchored, as JSON Schema specifies.
+- `pattern` is unanchored, as JSON Schema specifies. The default dialect uses Rust regex syntax (no look-around or backreferences, linear time); `dialect="2020-12"` uses ECMA-262.
 - `multipleOf` is exact for decimals: `0.3` is a multiple of `0.1`, and `19.99` of `0.01`.
 - `enum`, `const` and `uniqueItems` use JSON equality: `1 == 1.0`, key order is ignored, `True != 1`.
 - Remote `$ref`s are not supported (no I/O, ever). Cyclic refs raise `SchemaError` at the depth limit.
@@ -80,4 +107,7 @@ Otherwise you get one summary error: `value does not match any of the 2 subschem
 | --- | --- | --- |
 | `SchemaValidationError` | `schema.validation_failed` | the instance is invalid; `.errors` lists every violation |
 | `SchemaError` | `schema.invalid` | the schema is invalid or uses an unsupported keyword |
+| `SchemaError` | `schema.nullable` | the schema uses OpenAPI's `nullable` |
+| `SchemaError` | `schema.pattern_limit` | a `dialect="2020-12"` pattern is over 1,000 characters or 10,000,000 regex engine steps |
+| `ValueError` (Python: no `.code`; in JS the error is a `BeaconError` with this code) | `schema.invalid_dialect` | `dialect` is not `"beacon"` or `"2020-12"` |
 | `TypeError` | | the instance contains non-JSON types (`set`, `datetime`, non-`str` keys…) |

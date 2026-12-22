@@ -30,7 +30,7 @@ All integrations are optional. `import beacon` never imports a framework; each i
 
 Install an extra with `pip install "llm-beacon[langchain]"`. "Duck-typed" means the integration reads the framework's objects by attribute and never imports the framework, so the extra is only needed for the framework itself.
 
-The five integrations below have their own pages. For the rest, the module docstrings document usage (`help(beacon.integrations.mcp)`). Every integration has its own test suite with fake clients, and most also run against the real library when it is installed.
+The five integrations below have their own pages. For the rest, the module docstrings document usage (`help(beacon.integrations.mcp)`). Every integration has its own test suite with fake clients. Eight are Tier 1 and CI runs them against the real library: OpenAI, Anthropic, Gemini, LiteLLM, LangChain, Pydantic AI, LlamaIndex and DSPy. The Anthropic, Gemini and LiteLLM tests build each SDK's own response types offline, and a weekly job installs the latest of every extra and reports breakage in an issue. The other ten (OpenAI Agents SDK, MCP, Haystack, CrewAI, AutoGen, Agno, smolagents, Strands Agents, Semantic Kernel and OpenTelemetry) are tested only against fakes, so treat them as experimental.
 
 <CardGrid>
   <LinkCard title="OpenAI SDK" href="../openai/" description="Validated completions, sync and async, plus tool calls." />

@@ -76,6 +76,8 @@ Text is released in steps of about `max_secret_len` characters, always keeping t
 
 `StreamToolCalls` (and `stream_tool_calls` / `aio.stream_tool_calls`) emit each tool call the moment it finishes parsing — across every format [`parse_tool_call`](../parse-tool-call/) recognizes. A call split across chunks is never emitted half-formed.
 
+**Cost.** For `hermes` (`<tool_call>` JSON), `bracket` (JSON form) and `xml_invoke`, the stream scans each byte once and parses only a call's own text, so total work is linear in the input. The other formats (`json`, `python`, `llama`, `mistral`, `bracket` as `name=...;args=...`, `harmony`, `deepseek`, `kimi`, `glm`, `qwen_xml`), and any text that mixes formats, re-parse the buffer on each chunk with a closing delimiter, which is quadratic on very large dense input. If you stream untrusted input in those formats, cap its size.
+
 ```python
 from beacon import stream_tool_calls
 
@@ -84,6 +86,20 @@ for call in stream_tool_calls(response_chunks):
 ```
 
 The yielded calls equal `parse_tool_calls` of the whole text, in order, for any chunking — for a stream in a single format, as a real model emits (`parse_tool_calls` detects one format per text). The buffer is re-read only when a chunk contains a character that can close a call (`)`, `}`, `]` or `>`), and always at `close()`. While the buffer ends in an incomplete call nothing is emitted; the call is released once it finishes. Pass `include_format=True` to tag each with the format it matched.
+
+## Provider tool-call events
+
+When the provider returns tool calls as structured streaming events (OpenAI Chat Completions `delta.tool_calls`, OpenAI Responses `function_call_arguments.delta`, Anthropic `input_json_delta`, Gemini `functionCall` parts) rather than as text, use [`ToolCallAccumulator`](../provider-tool-calls/): push each event as it arrives and get each call back once its arguments are complete and parsed.
+
+```python
+from beacon import ToolCallAccumulator
+
+acc = ToolCallAccumulator("anthropic")
+for event in stream:                      # each event as a dict
+    for call in acc.push(event):
+        dispatch(call["name"], call["arguments"])
+acc.finish()
+```
 
 ## From JavaScript
 
