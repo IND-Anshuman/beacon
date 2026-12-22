@@ -63,6 +63,7 @@ _FFI_SIG: dict[str, tuple[str, list]] = {
     "parsePartial": ("beacon_parse_partial", [_str]),
     "parseToolCalls": ("beacon_parse_tool_calls", [_str, _flag]),
     "schemaErrors": ("beacon_schema_errors", [_str, _str]),
+    "schemaErrorsDialect": ("beacon_schema_errors_dialect", [_str, _str, _str]),
     "normalize": ("beacon_normalize", [_str, _optstr, _flag, _flag, _flag, _flag, _flag, _flag, _flag]),
     "hashContent": ("beacon_hash_content", [_str, _size]),
     "cacheKey": ("beacon_cache_key", [_str, _size]),
@@ -104,6 +105,8 @@ def _ffi_stream(lib, fn: str, args: list) -> str:
     lib.beacon_redact_stream_new.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t]
     lib.beacon_tool_call_stream_new.argtypes = [ctypes.c_int]
 
+    if fn == "toolCallAccumulate":
+        return _ffi_accumulate(lib, args[0], args[1])
     chunks = [c.encode("utf-8") for c in args[0]]
     if fn == "streamJson":
         s = lib.beacon_json_stream_new()
@@ -131,6 +134,38 @@ def _ffi_stream(lib, fn: str, args: list) -> str:
     return "[" + ", ".join(steps) + "]"
 
 
+def _ffi_accumulate(lib, provider: str, events: list[str]) -> str:
+    """Drive a tool-call accumulator: per push, then finish, what completed (or
+    the error code) and partial(), from the C ABI's own output."""
+    for name in (
+        "beacon_tool_call_accumulator_new", "beacon_tool_call_accumulator_push",
+        "beacon_tool_call_accumulator_partial", "beacon_tool_call_accumulator_finish",
+    ):
+        getattr(lib, name).restype = ctypes.c_void_p
+    lib.beacon_tool_call_accumulator_new.argtypes = [ctypes.c_char_p]
+    lib.beacon_tool_call_accumulator_push.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    lib.beacon_tool_call_accumulator_partial.argtypes = [ctypes.c_void_p]
+    lib.beacon_tool_call_accumulator_finish.argtypes = [ctypes.c_void_p]
+    lib.beacon_tool_call_accumulator_free.argtypes = [ctypes.c_void_p]
+    lib.beacon_last_error_code.restype = ctypes.c_char_p
+
+    acc = lib.beacon_tool_call_accumulator_new(provider.encode("utf-8"))
+    if not acc:
+        raise RuntimeError("C ABI returned NULL")
+
+    def step(ptr) -> str:
+        if ptr:
+            head = f'"completed": {_ffi_take(lib, ptr)}'
+        else:
+            head = f'"error": {_native.to_canonical_json(lib.beacon_last_error_code().decode("utf-8"))}'
+        return f'{{{head}, "partial": {_ffi_take(lib, lib.beacon_tool_call_accumulator_partial(acc))}}}'
+
+    steps = [step(lib.beacon_tool_call_accumulator_push(acc, e.encode("utf-8"))) for e in events]
+    steps.append(step(lib.beacon_tool_call_accumulator_finish(acc)))
+    lib.beacon_tool_call_accumulator_free(acc)
+    return "[" + ", ".join(steps) + "]"
+
+
 def _find_ffi_lib() -> Path | None:
     name = {"Windows": "beacon_ffi.dll", "Darwin": "libbeacon_ffi.dylib"}.get(platform.system(), "libbeacon_ffi.so")
     for profile in ("release", "debug"):
@@ -149,7 +184,7 @@ def _ffi_results(cases: list[dict]) -> dict[str, str] | None:
     lib.beacon_string_free.restype = None
     results: dict[str, str] = {}
     for case in cases:
-        if case["fn"].startswith("stream"):
+        if case["fn"].startswith("stream") or case["fn"] == "toolCallAccumulate":
             try:
                 results[case["id"]] = _ffi_stream(lib, case["fn"], case["args"])
             except RuntimeError:
@@ -161,7 +196,10 @@ def _ffi_results(cases: list[dict]) -> dict[str, str] | None:
         c_args = [conv(arg) for conv, arg in zip(converters, case["args"], strict=True)]
         ptr = fn(*c_args)
         if not ptr:
-            results[case["id"]] = "<error>"
+            # Same rendering as the Python and JS runners: <error:CODE>.
+            lib.beacon_last_error_code.restype = ctypes.c_char_p
+            code = lib.beacon_last_error_code()
+            results[case["id"]] = f"<error:{code.decode('utf-8') if code else ''}>"
             continue
         results[case["id"]] = ctypes.cast(ptr, ctypes.c_char_p).value.decode("utf-8")
         lib.beacon_string_free(ptr)
@@ -169,7 +207,7 @@ def _ffi_results(cases: list[dict]) -> dict[str, str] | None:
 
 
 def _js_results(cases: list[dict]) -> dict[str, str] | None:
-    if shutil.which("node") is None or not cc.WASM_PATH.exists():
+    if shutil.which("node") is None or not (cc.WASM_PATH.exists() and cc.SLIM_WASM_PATH.exists()):
         return None
     calls = [{"id": c["id"], "fn": c["fn"], "args": c["args"]} for c in cases]
     proc = subprocess.run(

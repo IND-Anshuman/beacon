@@ -44,6 +44,11 @@ char *beacon_parse_tool_calls(const char *text, int include_format);
 
 /* instance JSON, schema JSON -> [ {path, keyword, message} ] ([] if valid). */
 char *beacon_schema_errors(const char *instance, const char *schema);
+/* Same, under a named dialect: "beacon" (the default above) or "2020-12"
+ * (unknown keywords are annotations, ECMA-262 patterns with a deterministic
+ * step limit, $anchor, unevaluatedItems). Other names fail with
+ * schema.invalid_dialect; an over-limit pattern fails with schema.pattern_limit. */
+char *beacon_schema_errors_dialect(const char *instance, const char *schema, const char *dialect);
 
 /* text -> normalized text. `form` may be NULL to skip Unicode normalization. */
 char *beacon_normalize(const char *text, const char *form, int strip_accents, int lowercase,
@@ -122,6 +127,30 @@ BeaconToolCallStream *beacon_tool_call_stream_new(int include_format);
 char *beacon_tool_call_stream_feed(BeaconToolCallStream *stream, const char *chunk);
 char *beacon_tool_call_stream_close(BeaconToolCallStream *stream);
 void beacon_tool_call_stream_free(BeaconToolCallStream *stream);
+
+/* ---------------------------------------------------------------- provider tool-call events
+ *
+ * Assembles tool calls from a model provider's streaming events. `provider` is
+ * "openai" (Chat Completions chunks), "openai_responses" (Responses API
+ * events), "anthropic" (Messages events) or "gemini"; any other name fails with
+ * "tool_call.invalid_provider". Each push takes ONE whole event as JSON object
+ * text (not a byte chunk) and returns the calls it completed,
+ * [ {id, name, arguments, index} ] (id is null when the provider sent none).
+ * finish completes the calls still open (same shape); partial returns every
+ * call so far, [ {id, name, arguments, index, complete} ], with in-progress
+ * arguments as partial JSON values. Argument text that is not one JSON object
+ * fails with "tool_call.invalid_arguments" (that call is dropped; calls
+ * completed before the failure come back from the next push or finish).
+ * Pushing after finish fails with "stream.closed". Same handle rules as the
+ * streams above: free with *_free, one thread at a time.
+ */
+typedef struct BeaconToolCallAccumulator BeaconToolCallAccumulator;
+
+BeaconToolCallAccumulator *beacon_tool_call_accumulator_new(const char *provider);
+char *beacon_tool_call_accumulator_push(BeaconToolCallAccumulator *acc, const char *event_json);
+char *beacon_tool_call_accumulator_partial(BeaconToolCallAccumulator *acc);
+char *beacon_tool_call_accumulator_finish(BeaconToolCallAccumulator *acc);
+void beacon_tool_call_accumulator_free(BeaconToolCallAccumulator *acc);
 
 #ifdef __cplusplus
 } /* extern "C" */

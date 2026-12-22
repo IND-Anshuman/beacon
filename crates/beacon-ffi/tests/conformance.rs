@@ -40,6 +40,9 @@ unsafe fn call(fn_name: &str, args: &[Value]) -> *mut c_char {
             "parsePartial" => beacon_parse_partial(cstr(&args[0]).as_ptr()),
             "parseToolCalls" => beacon_parse_tool_calls(cstr(&args[0]).as_ptr(), flag(&args[1])),
             "schemaErrors" => beacon_schema_errors(cstr(&args[0]).as_ptr(), cstr(&args[1]).as_ptr()),
+            "schemaErrorsDialect" => {
+                beacon_schema_errors_dialect(cstr(&args[0]).as_ptr(), cstr(&args[1]).as_ptr(), cstr(&args[2]).as_ptr())
+            }
             "normalize" => {
                 let text = cstr(&args[0]);
                 let form = args[1].as_str().map(|f| CString::new(f).unwrap());
@@ -125,6 +128,25 @@ fn stream_transcript(fn_name: &str, args: &[Value]) -> Option<String> {
             beacon_tool_call_stream_free(s);
             steps
         },
+        "toolCallAccumulate" => unsafe {
+            let acc = beacon_tool_call_accumulator_new(cstr(&args[0]).as_ptr());
+            assert!(!acc.is_null(), "accumulator: {}", last_error());
+            // One step per push, then the finish: what completed (or the
+            // error code), then partial().
+            let step = |out: *mut c_char| {
+                let head = if out.is_null() {
+                    format!("\"error\": {}", beacon_core::value::Value::Str(last_error()).to_json())
+                } else {
+                    format!("\"completed\": {}", take(out, "push"))
+                };
+                format!("{{{head}, \"partial\": {}}}", take(beacon_tool_call_accumulator_partial(acc), "partial"))
+            };
+            let mut steps: Vec<String> =
+                chunks(&args[1]).iter().map(|e| step(beacon_tool_call_accumulator_push(acc, e.as_ptr()))).collect();
+            steps.push(step(beacon_tool_call_accumulator_finish(acc)));
+            beacon_tool_call_accumulator_free(acc);
+            steps
+        },
         _ => return None,
     };
     Some(format!("[{}]", steps.join(", ")))
@@ -156,9 +178,14 @@ fn c_abi_matches_the_golden_corpus() {
             continue;
         }
         let out = unsafe { call(fn_name, args) };
-        assert!(!out.is_null(), "{id}: C ABI returned NULL ({})", last_error());
-        let got = unsafe { CStr::from_ptr(out) }.to_str().unwrap().to_owned();
-        unsafe { beacon_string_free(out) };
+        // An error case's golden is `<error:CODE>` in every binding.
+        let got = if out.is_null() {
+            format!("<error:{}>", last_error())
+        } else {
+            let got = unsafe { CStr::from_ptr(out) }.to_str().unwrap().to_owned();
+            unsafe { beacon_string_free(out) };
+            got
+        };
 
         assert_eq!(got, expected, "{id}: C ABI output differs from the golden corpus");
     }

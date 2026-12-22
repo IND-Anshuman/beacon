@@ -44,6 +44,8 @@ def js_results() -> dict:
         pytest.skip("node is not available")
     if not cc.WASM_PATH.exists():
         pytest.skip("beacon-js wasm not built; run `node crates/beacon-js/build.mjs`")
+    if not cc.SLIM_WASM_PATH.exists():
+        pytest.skip("beacon-stream wasm not built; run `node crates/beacon-stream-js/build.mjs`")
     calls = [{"id": c["id"], "fn": c["fn"], "args": c["args"]} for c in _CASES]
     proc = subprocess.run(
         ["node", str(_RUNNER)],
@@ -60,5 +62,6 @@ def js_results() -> dict:
 @pytest.mark.parametrize("case", _CASES, ids=_IDS)
 def test_javascript_matches_golden(case: dict, js_results: dict) -> None:
     got = js_results[case["id"]]
-    assert "ok" in got, f"JS raised for {case['id']}: {got}"
-    assert got["ok"] == case["expected"], f"{case['id']}: golden={case['expected']!r} js={got['ok']!r}"
+    # An error case's golden is `<error:CODE>`, the same rendering report.py uses.
+    actual = got["ok"] if "ok" in got else f"<error:{got.get('err')}>"
+    assert actual == case["expected"], f"{case['id']}: golden={case['expected']!r} js={actual!r}"

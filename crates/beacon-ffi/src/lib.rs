@@ -191,6 +191,7 @@ pub unsafe extern "C" fn beacon_parse_partial(text: *const c_char) -> *mut c_cha
             ("value", out.value),
             ("complete", Value::Bool(out.complete)),
             ("consumed", n(out.consumed as i64)),
+            ("in_progress", Value::Array(out.in_progress.into_iter().map(Value::Str).collect())),
         ])
         .to_json())
     })
@@ -225,18 +226,40 @@ pub unsafe extern "C" fn beacon_parse_tool_calls(text: *const c_char, include_fo
 pub unsafe extern "C" fn beacon_schema_errors(instance: *const c_char, schema: *const c_char) -> *mut c_char {
     let instance = unsafe { as_str(instance) };
     let schema = unsafe { as_str(schema) };
+    run(move || schema_errors_json(instance?, schema?, validate_schema::Options::default()))
+}
+
+/// `beacon_schema_errors` under a named dialect: `"beacon"` or `"2020-12"`.
+/// Any other name fails with `schema.invalid_dialect`.
+///
+/// # Safety
+/// All three pointers must be `NULL` or valid NUL-terminated C strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn beacon_schema_errors_dialect(
+    instance: *const c_char,
+    schema: *const c_char,
+    dialect: *const c_char,
+) -> *mut c_char {
+    let instance = unsafe { as_str(instance) };
+    let schema = unsafe { as_str(schema) };
+    let dialect = unsafe { as_str(dialect) };
     run(move || {
-        let instance = parse_json(instance?, "instance")?;
-        let schema = parse_json(schema?, "schema")?;
-        let errors = validate_schema::validate(&instance, &schema)?;
-        Ok(Value::Array(
-            errors
-                .iter()
-                .map(|e| obj(vec![("path", s(&e.path)), ("keyword", s(e.keyword)), ("message", s(&e.message))]))
-                .collect(),
-        )
-        .to_json())
+        let dialect = validate_schema::Dialect::parse(dialect?)?;
+        schema_errors_json(instance?, schema?, validate_schema::Options { dialect, assert_formats: false })
     })
+}
+
+fn schema_errors_json(instance: &str, schema: &str, options: validate_schema::Options) -> Result<String, BlockError> {
+    let instance = parse_json(instance, "instance")?;
+    let schema = parse_json(schema, "schema")?;
+    let errors = validate_schema::validate_with(&instance, &schema, options)?;
+    Ok(Value::Array(
+        errors
+            .iter()
+            .map(|e| obj(vec![("path", s(&e.path)), ("keyword", s(e.keyword)), ("message", s(&e.message))]))
+            .collect(),
+    )
+    .to_json())
 }
 
 // ------------------------------------------------------------------ normalize / hash
@@ -785,6 +808,85 @@ pub unsafe extern "C" fn beacon_tool_call_stream_free(stream: *mut BeaconToolCal
     unsafe { free_handle(stream) }
 }
 
+/// Provider streaming tool-call accumulator handle (opaque to C).
+pub struct BeaconToolCallAccumulator {
+    inner: beacon_core::provider_stream::ToolCallAccumulator,
+}
+
+fn completed_json(calls: Vec<beacon_core::provider_stream::CompletedCall>) -> String {
+    Value::Array(calls.into_iter().map(beacon_core::provider_stream::CompletedCall::into_value).collect()).to_json()
+}
+
+/// New accumulator for `provider` (`"openai"`, `"openai_responses"`,
+/// `"anthropic"` or `"gemini"`), or `NULL` with `tool_call.invalid_provider`.
+/// Free it with [`beacon_tool_call_accumulator_free`].
+///
+/// # Safety
+/// `provider` must be `NULL` or a valid NUL-terminated C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn beacon_tool_call_accumulator_new(provider: *const c_char) -> *mut BeaconToolCallAccumulator {
+    let provider = unsafe { as_str(provider) };
+    new_handle(move || {
+        let inner = beacon_core::provider_stream::ToolCallAccumulator::for_provider(provider?)?;
+        Ok(BeaconToolCallAccumulator { inner })
+    })
+}
+
+/// Read one provider event (JSON object text); returns the calls it
+/// completed, `[ {id, name, arguments, index} ]` (often `[]`).
+///
+/// # Safety
+/// `acc` must be `NULL` or a live handle; `event_json` `NULL` or a valid
+/// NUL-terminated C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn beacon_tool_call_accumulator_push(
+    acc: *mut BeaconToolCallAccumulator,
+    event_json: *const c_char,
+) -> *mut c_char {
+    let acc = unsafe { handle_mut(acc) };
+    let event_json = unsafe { as_str(event_json) };
+    run(move || {
+        let acc = acc?;
+        let event = parse_json(event_json?, "event")?;
+        Ok(completed_json(acc.inner.push(&event)?))
+    })
+}
+
+/// Every call so far, `[ {id, name, arguments, index, complete} ]`, in
+/// arrival order; in-progress arguments are partial JSON values.
+///
+/// # Safety
+/// `acc` must be `NULL` or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn beacon_tool_call_accumulator_partial(acc: *mut BeaconToolCallAccumulator) -> *mut c_char {
+    let acc = unsafe { handle_mut(acc) };
+    run(move || {
+        let calls = acc?.inner.partial();
+        Ok(Value::Array(calls.into_iter().map(beacon_core::provider_stream::PartialCall::into_value).collect())
+            .to_json())
+    })
+}
+
+/// End the stream: complete every call still open; same shape as push.
+///
+/// # Safety
+/// `acc` must be `NULL` or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn beacon_tool_call_accumulator_finish(acc: *mut BeaconToolCallAccumulator) -> *mut c_char {
+    let acc = unsafe { handle_mut(acc) };
+    run(move || Ok(completed_json(acc?.inner.finish()?)))
+}
+
+/// Free an accumulator handle. `NULL` is a no-op.
+///
+/// # Safety
+/// `acc` must be `NULL` or a handle from [`beacon_tool_call_accumulator_new`],
+/// not already freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn beacon_tool_call_accumulator_free(acc: *mut BeaconToolCallAccumulator) {
+    unsafe { free_handle(acc) }
+}
+
 // ------------------------------------------------------------------ tests
 
 #[cfg(test)]
@@ -1007,5 +1109,39 @@ mod tests {
         assert_eq!(format!("[{}]", joined.join(", ")), batch);
         assert_eq!(take(unsafe { beacon_tool_call_stream_feed(s, c("x").as_ptr()) }).unwrap_err(), "stream.closed");
         unsafe { beacon_tool_call_stream_free(s) };
+    }
+
+    #[test]
+    fn tool_call_accumulator_round_trip_and_errors() {
+        assert!(unsafe { beacon_tool_call_accumulator_new(c("cohere").as_ptr()) }.is_null());
+        let code = unsafe { CStr::from_ptr(beacon_last_error_code()) }.to_str().unwrap().to_owned();
+        assert_eq!(code, "tool_call.invalid_provider");
+
+        let acc = unsafe { beacon_tool_call_accumulator_new(c("anthropic").as_ptr()) };
+        assert!(!acc.is_null());
+        let push = |event: &str| take(unsafe { beacon_tool_call_accumulator_push(acc, c(event).as_ptr()) });
+        let start = r#"{"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "toolu_1", "name": "f", "input": {}}}"#;
+        assert_eq!(push(start).unwrap(), "[]");
+        let delta = r#"{"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": "{\"q\": \"ru"}}"#;
+        assert_eq!(push(delta).unwrap(), "[]");
+        let partial = take(unsafe { beacon_tool_call_accumulator_partial(acc) }).unwrap();
+        assert_eq!(
+            partial,
+            r#"[{"id": "toolu_1", "name": "f", "arguments": {"q": "ru"}, "index": 0, "complete": false}]"#
+        );
+        assert_eq!(push("{bad").unwrap_err(), "json.expected_key");
+        assert_eq!(push("[1]").unwrap_err(), "tool_call.invalid_event");
+        let rest = r#"{"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": "st\"}"}}"#;
+        assert_eq!(push(rest).unwrap(), "[]");
+        let stop = r#"{"type": "content_block_stop", "index": 0}"#;
+        assert_eq!(push(stop).unwrap(), r#"[{"id": "toolu_1", "name": "f", "arguments": {"q": "rust"}, "index": 0}]"#);
+        assert_eq!(take(unsafe { beacon_tool_call_accumulator_finish(acc) }).unwrap(), "[]");
+        assert_eq!(push(stop).unwrap_err(), "stream.closed");
+        unsafe {
+            beacon_tool_call_accumulator_free(acc);
+            beacon_tool_call_accumulator_free(ptr::null_mut());
+        }
+        let out = unsafe { beacon_tool_call_accumulator_finish(ptr::null_mut()) };
+        assert_eq!(take(out).unwrap_err(), "ffi.null_argument");
     }
 }

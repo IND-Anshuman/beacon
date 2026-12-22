@@ -1,6 +1,6 @@
 {
   "format": "v1",
-  "core_version": "2.0.0",
+  "core_version": "2.2.0",
   "cases": [
     {
       "id": "extract.inline",
@@ -65,7 +65,7 @@
       "args": [
         "{\"intent\": \"canc"
       ],
-      "expected": "{\"value\": {\"intent\": \"canc\"}, \"complete\": false, \"consumed\": 16}"
+      "expected": "{\"value\": {\"intent\": \"canc\"}, \"complete\": false, \"consumed\": 16, \"in_progress\": [\"\", \"/intent\"]}"
     },
     {
       "id": "partial.full",
@@ -73,7 +73,7 @@
       "args": [
         "{\"ok\": true, \"n\": -2.5e3}"
       ],
-      "expected": "{\"value\": {\"ok\": true, \"n\": -2500.0}, \"complete\": true, \"consumed\": 25}"
+      "expected": "{\"value\": {\"ok\": true, \"n\": -2500.0}, \"complete\": true, \"consumed\": 25, \"in_progress\": []}"
     },
     {
       "id": "partial.bignum",
@@ -81,7 +81,7 @@
       "args": [
         "[123456789012345678901234567890]"
       ],
-      "expected": "{\"value\": [123456789012345678901234567890], \"complete\": true, \"consumed\": 32}"
+      "expected": "{\"value\": [123456789012345678901234567890], \"complete\": true, \"consumed\": 32, \"in_progress\": []}"
     },
     {
       "id": "tool.python",
@@ -347,7 +347,7 @@
       "args": [
         "{\"x\": 1.5, \"y\": -2.5e3, \"z\": 0.0001"
       ],
-      "expected": "{\"value\": {\"x\": 1.5, \"y\": -2500.0, \"z\": 0.0001}, \"complete\": false, \"consumed\": 35}"
+      "expected": "{\"value\": {\"x\": 1.5, \"y\": -2500.0, \"z\": 0.0001}, \"complete\": false, \"consumed\": 35, \"in_progress\": [\"\", \"/z\"]}"
     },
     {
       "id": "partial.unicode",
@@ -355,7 +355,7 @@
       "args": [
         "{\"msg\": \"héllo wörld 🌍"
       ],
-      "expected": "{\"value\": {\"msg\": \"héllo wörld 🌍\"}, \"complete\": false, \"consumed\": 22}"
+      "expected": "{\"value\": {\"msg\": \"héllo wörld 🌍\"}, \"complete\": false, \"consumed\": 22, \"in_progress\": [\"\", \"/msg\"]}"
     },
     {
       "id": "partial.deepnest",
@@ -363,7 +363,7 @@
       "args": [
         "[1, [2, [3, [4"
       ],
-      "expected": "{\"value\": [1, [2, [3, [4]]]], \"complete\": false, \"consumed\": 14}"
+      "expected": "{\"value\": [1, [2, [3, [4]]]], \"complete\": false, \"consumed\": 14, \"in_progress\": [\"\", \"/1\", \"/1/1\", \"/1/1/1\", \"/1/1/1/0\"]}"
     },
     {
       "id": "repair.smartquote",
@@ -464,6 +464,66 @@
       "expected": "[{\"path\": \"\", \"keyword\": \"unevaluatedProperties\", \"message\": \"unevaluated property \\\"b\\\" is not allowed\"}]"
     },
     {
+      "id": "schema.dialect.x_annotation",
+      "fn": "schemaErrorsDialect",
+      "args": [
+        "1",
+        "{\"type\": \"integer\", \"x-foo\": {\"any\": 1}}",
+        "beacon"
+      ],
+      "expected": "[]"
+    },
+    {
+      "id": "schema.dialect.unknown_keyword",
+      "fn": "schemaErrorsDialect",
+      "args": [
+        "\"x\"",
+        "{\"type\": \"integer\", \"foo\": 1}",
+        "2020-12"
+      ],
+      "expected": "[{\"path\": \"\", \"keyword\": \"type\", \"message\": \"expected type \\\"integer\\\", got \\\"string\\\"\"}]"
+    },
+    {
+      "id": "schema.dialect.ecma_pattern",
+      "fn": "schemaErrorsDialect",
+      "args": [
+        "[\"ab\", \"ba\"]",
+        "{\"items\": {\"pattern\": \"^(?=a)\\\\w+$\"}}",
+        "2020-12"
+      ],
+      "expected": "[{\"path\": \"/1\", \"keyword\": \"pattern\", \"message\": \"string does not match the pattern \\\"^(?=a)\\\\\\\\w+$\\\"\"}]"
+    },
+    {
+      "id": "schema.dialect.anchor",
+      "fn": "schemaErrorsDialect",
+      "args": [
+        "\"x\"",
+        "{\"$defs\": {\"A\": {\"$anchor\": \"foo\", \"type\": \"integer\"}}, \"$ref\": \"#foo\"}",
+        "2020-12"
+      ],
+      "expected": "[{\"path\": \"\", \"keyword\": \"type\", \"message\": \"expected type \\\"integer\\\", got \\\"string\\\"\"}]"
+    },
+    {
+      "id": "schema.dialect.unevaluated_items",
+      "fn": "schemaErrorsDialect",
+      "args": [
+        "[1, 2]",
+        "{\"prefixItems\": [{\"type\": \"integer\"}], \"unevaluatedItems\": false}",
+        "2020-12"
+      ],
+      "expected": "[{\"path\": \"\", \"keyword\": \"unevaluatedItems\", \"message\": \"unevaluated item 1 is not allowed\"}]"
+    },
+    {
+      "id": "schema.dialect.pattern_limit",
+      "fn": "schemaErrorsDialect",
+      "args": [
+        "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!\"",
+        "{\"pattern\": \"^(a+)+$\"}",
+        "2020-12"
+      ],
+      "expected": "<error:schema.pattern_limit>"
+    },
+    {
       "id": "tool.hermes",
       "fn": "parseToolCalls",
       "args": [
@@ -480,6 +540,186 @@
         false
       ],
       "expected": "[{\"name\": \"get\", \"arguments\": {\"a\": 1}}, {\"name\": \"set\", \"arguments\": {\"b\": 2}}]"
+    },
+    {
+      "id": "tool.harmony.single",
+      "fn": "parseToolCalls",
+      "args": [
+        "<|start|>assistant<|channel|>commentary to=functions.get_weather <|constrain|>json<|message|>{\"city\": \"Paris\"}<|call|>",
+        true
+      ],
+      "expected": "[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}, \"format\": \"harmony\"}]"
+    },
+    {
+      "id": "tool.harmony.multi",
+      "fn": "parseToolCalls",
+      "args": [
+        "I will check.\n<|start|>assistant<|channel|>commentary to=functions.get_weather <|constrain|>json<|message|>{\"city\": \"Paris\"}<|call|><|start|>assistant to=functions.get_time<|channel|>commentary<|message|>{\"tz\": \"UTC\"}<|call|>",
+        true
+      ],
+      "expected": "[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}, \"format\": \"harmony\"}, {\"name\": \"get_time\", \"arguments\": {\"tz\": \"UTC\"}, \"format\": \"harmony\"}]"
+    },
+    {
+      "id": "tool.harmony.malformed",
+      "fn": "parseToolCalls",
+      "args": [
+        "<|start|>assistant<|channel|>commentary to=functions.get_weather <|constrain|>json<|message|>{\"city\": <|call|>",
+        true
+      ],
+      "expected": "<error:json.unexpected_end>"
+    },
+    {
+      "id": "tool.deepseek.v3.single",
+      "fn": "parseToolCalls",
+      "args": [
+        "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>get_weather\n```json\n{\"city\": \"Paris\"}\n```<｜tool▁call▁end｜><｜tool▁calls▁end｜>",
+        true
+      ],
+      "expected": "[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}, \"format\": \"deepseek\"}]"
+    },
+    {
+      "id": "tool.deepseek.v3.multi",
+      "fn": "parseToolCalls",
+      "args": [
+        "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>get_weather\n```json\n{\"city\": \"Paris\"}\n```<｜tool▁call▁end｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>get_time\n```json\n{\"tz\": \"UTC\"}\n```<｜tool▁call▁end｜><｜tool▁calls▁end｜>",
+        true
+      ],
+      "expected": "[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}, \"format\": \"deepseek\"}, {\"name\": \"get_time\", \"arguments\": {\"tz\": \"UTC\"}, \"format\": \"deepseek\"}]"
+    },
+    {
+      "id": "tool.deepseek.v31.single",
+      "fn": "parseToolCalls",
+      "args": [
+        "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>get_weather<｜tool▁sep｜>{\"city\": \"Paris\"}<｜tool▁call▁end｜><｜tool▁calls▁end｜>",
+        true
+      ],
+      "expected": "[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}, \"format\": \"deepseek\"}]"
+    },
+    {
+      "id": "tool.deepseek.v31.multi",
+      "fn": "parseToolCalls",
+      "args": [
+        "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>get_weather<｜tool▁sep｜>{\"city\": \"Paris\"}<｜tool▁call▁end｜><｜tool▁call▁begin｜>get_time<｜tool▁sep｜>{\"tz\": \"UTC\"}<｜tool▁call▁end｜><｜tool▁calls▁end｜>",
+        true
+      ],
+      "expected": "[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}, \"format\": \"deepseek\"}, {\"name\": \"get_time\", \"arguments\": {\"tz\": \"UTC\"}, \"format\": \"deepseek\"}]"
+    },
+    {
+      "id": "tool.deepseek.malformed",
+      "fn": "parseToolCalls",
+      "args": [
+        "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>get_weather<｜tool▁sep｜>{\"city\": <｜tool▁call▁end｜><｜tool▁calls▁end｜>",
+        true
+      ],
+      "expected": "<error:json.unexpected_end>"
+    },
+    {
+      "id": "tool.kimi.single",
+      "fn": "parseToolCalls",
+      "args": [
+        "<|tool_calls_section_begin|><|tool_call_begin|>functions.get_weather:0<|tool_call_argument_begin|>{\"city\": \"Paris\"}<|tool_call_end|><|tool_calls_section_end|>",
+        true
+      ],
+      "expected": "[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}, \"format\": \"kimi\"}]"
+    },
+    {
+      "id": "tool.kimi.multi",
+      "fn": "parseToolCalls",
+      "args": [
+        "<|tool_calls_section_begin|><|tool_call_begin|>functions.get_weather:0<|tool_call_argument_begin|>{\"city\": \"Paris\"}<|tool_call_end|><|tool_call_begin|>functions.get_time:1<|tool_call_argument_begin|>{\"tz\": \"UTC\"}<|tool_call_end|><|tool_calls_section_end|>",
+        true
+      ],
+      "expected": "[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}, \"format\": \"kimi\"}, {\"name\": \"get_time\", \"arguments\": {\"tz\": \"UTC\"}, \"format\": \"kimi\"}]"
+    },
+    {
+      "id": "tool.kimi.malformed",
+      "fn": "parseToolCalls",
+      "args": [
+        "<|tool_calls_section_begin|><|tool_call_begin|>functions.get_weather:0<|tool_call_argument_begin|>{\"city\": <|tool_call_end|><|tool_calls_section_end|>",
+        true
+      ],
+      "expected": "<error:json.unexpected_end>"
+    },
+    {
+      "id": "tool.glm.single",
+      "fn": "parseToolCalls",
+      "args": [
+        "<tool_call>get_weather\n<arg_key>city</arg_key>\n<arg_value>Paris</arg_value>\n<arg_key>days</arg_key>\n<arg_value>3</arg_value>\n</tool_call>",
+        true
+      ],
+      "expected": "[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\", \"days\": 3}, \"format\": \"glm\"}]"
+    },
+    {
+      "id": "tool.glm.multi",
+      "fn": "parseToolCalls",
+      "args": [
+        "<tool_call>get_weather\n<arg_key>city</arg_key>\n<arg_value>Paris</arg_value>\n<arg_key>days</arg_key>\n<arg_value>3</arg_value>\n</tool_call>\n<tool_call>get_time\n<arg_key>tz</arg_key>\n<arg_value>UTC</arg_value>\n<arg_key>opts</arg_key>\n<arg_value>{\"fmt\": \"iso\"}</arg_value>\n</tool_call>",
+        true
+      ],
+      "expected": "[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\", \"days\": 3}, \"format\": \"glm\"}, {\"name\": \"get_time\", \"arguments\": {\"tz\": \"UTC\", \"opts\": {\"fmt\": \"iso\"}}, \"format\": \"glm\"}]"
+    },
+    {
+      "id": "tool.glm.malformed",
+      "fn": "parseToolCalls",
+      "args": [
+        "<tool_call>get_weather\n<arg_key>city</arg_key>\n<arg_value>Paris",
+        true
+      ],
+      "expected": "<error:tool_call.unexpected_end>"
+    },
+    {
+      "id": "tool.qwen_xml.single",
+      "fn": "parseToolCalls",
+      "args": [
+        "<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n<parameter=days>\n3\n</parameter>\n</function>\n</tool_call>",
+        true
+      ],
+      "expected": "[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\", \"days\": 3}, \"format\": \"qwen_xml\"}]"
+    },
+    {
+      "id": "tool.qwen_xml.multi",
+      "fn": "parseToolCalls",
+      "args": [
+        "<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n<parameter=days>\n3\n</parameter>\n</function>\n</tool_call>\n<tool_call>\n<function=get_time>\n<parameter=tz>\nUTC\n</parameter>\n<parameter=opts>\n{\"fmt\": \"iso\"}\n</parameter>\n</function>\n</tool_call>",
+        true
+      ],
+      "expected": "[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\", \"days\": 3}, \"format\": \"qwen_xml\"}, {\"name\": \"get_time\", \"arguments\": {\"tz\": \"UTC\", \"opts\": {\"fmt\": \"iso\"}}, \"format\": \"qwen_xml\"}]"
+    },
+    {
+      "id": "tool.qwen_xml.malformed",
+      "fn": "parseToolCalls",
+      "args": [
+        "<tool_call>\n<function=get_weather>\n<parameter=city>\nParis",
+        true
+      ],
+      "expected": "<error:tool_call.unexpected_end>"
+    },
+    {
+      "id": "tool.overlap.minimax_m2",
+      "fn": "parseToolCalls",
+      "args": [
+        "<minimax:tool_call>\n<invoke name=\"get_weather\">\n<parameter name=\"city\">Paris</parameter>\n</invoke>\n</minimax:tool_call>",
+        true
+      ],
+      "expected": "[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}, \"format\": \"xml_invoke\"}]"
+    },
+    {
+      "id": "tool.overlap.granite",
+      "fn": "parseToolCalls",
+      "args": [
+        "<|tool_call|>[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}}]",
+        true
+      ],
+      "expected": "[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}, \"format\": \"json\"}]"
+    },
+    {
+      "id": "tool.overlap.llama4_pythonic",
+      "fn": "parseToolCalls",
+      "args": [
+        "[get_weather(city=\"Paris\", days=3)]",
+        true
+      ],
+      "expected": "[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\", \"days\": 3}, \"format\": \"python\"}]"
     },
     {
       "id": "cite.footnotes",
@@ -710,6 +950,73 @@
         true
       ],
       "expected": "[[], [{\"name\": \"f\", \"arguments\": {\"x\": 1}, \"format\": \"hermes\"}, {\"name\": \"g\", \"arguments\": {}, \"format\": \"hermes\"}], [], []]"
+    },
+    {
+      "id": "accumulate.openai",
+      "fn": "toolCallAccumulate",
+      "args": [
+        "openai",
+        [
+          "{\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": null}, \"finish_reason\": null}]}",
+          "{\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"id\": \"call_1\", \"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"arguments\": \"\"}}]}, \"finish_reason\": null}]}",
+          "{\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \"{\\\"city\\\": \\\"Pa\"}}]}, \"finish_reason\": null}]}",
+          "{\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \"ris\\\", \\\"days\\\": 3}\"}}]}, \"finish_reason\": null}]}",
+          "{\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 1, \"id\": \"call_2\", \"type\": \"function\", \"function\": {\"name\": \"get_time\", \"arguments\": \"{\\\"tz\\\": \\\"Europe/Paris\\\"}\"}}]}, \"finish_reason\": null}]}",
+          "{\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"tool_calls\"}]}"
+        ]
+      ],
+      "expected": "[{\"completed\": [], \"partial\": []}, {\"completed\": [], \"partial\": [{\"id\": \"call_1\", \"name\": \"get_weather\", \"arguments\": {}, \"index\": 0, \"complete\": false}]}, {\"completed\": [], \"partial\": [{\"id\": \"call_1\", \"name\": \"get_weather\", \"arguments\": {\"city\": \"Pa\"}, \"index\": 0, \"complete\": false}]}, {\"completed\": [], \"partial\": [{\"id\": \"call_1\", \"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\", \"days\": 3}, \"index\": 0, \"complete\": false}]}, {\"completed\": [{\"id\": \"call_1\", \"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\", \"days\": 3}, \"index\": 0}], \"partial\": [{\"id\": \"call_1\", \"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\", \"days\": 3}, \"index\": 0, \"complete\": true}, {\"id\": \"call_2\", \"name\": \"get_time\", \"arguments\": {\"tz\": \"Europe/Paris\"}, \"index\": 1, \"complete\": false}]}, {\"completed\": [{\"id\": \"call_2\", \"name\": \"get_time\", \"arguments\": {\"tz\": \"Europe/Paris\"}, \"index\": 1}], \"partial\": [{\"id\": \"call_1\", \"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\", \"days\": 3}, \"index\": 0, \"complete\": true}, {\"id\": \"call_2\", \"name\": \"get_time\", \"arguments\": {\"tz\": \"Europe/Paris\"}, \"index\": 1, \"complete\": true}]}, {\"completed\": [], \"partial\": [{\"id\": \"call_1\", \"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\", \"days\": 3}, \"index\": 0, \"complete\": true}, {\"id\": \"call_2\", \"name\": \"get_time\", \"arguments\": {\"tz\": \"Europe/Paris\"}, \"index\": 1, \"complete\": true}]}]"
+    },
+    {
+      "id": "accumulate.openai_responses",
+      "fn": "toolCallAccumulate",
+      "args": [
+        "openai_responses",
+        [
+          "{\"type\": \"response.output_item.added\", \"output_index\": 0, \"item\": {\"id\": \"fc_1\", \"type\": \"function_call\", \"status\": \"in_progress\", \"arguments\": \"\", \"call_id\": \"call_a\", \"name\": \"search\"}}",
+          "{\"type\": \"response.function_call_arguments.delta\", \"item_id\": \"fc_1\", \"output_index\": 0, \"delta\": \"{\\\"query\\\": \\\"caf\"}",
+          "{\"type\": \"response.function_call_arguments.delta\", \"item_id\": \"fc_1\", \"output_index\": 0, \"delta\": \"é 🌍\\\", \\\"limit\\\": 2.5e1}\"}",
+          "{\"type\": \"response.function_call_arguments.done\", \"item_id\": \"fc_1\", \"output_index\": 0, \"arguments\": \"{\\\"query\\\": \\\"café 🌍\\\", \\\"limit\\\": 2.5e1}\"}",
+          "{\"type\": \"response.output_item.done\", \"output_index\": 0, \"item\": {\"id\": \"fc_1\", \"type\": \"function_call\", \"status\": \"completed\", \"arguments\": \"{\\\"query\\\": \\\"café 🌍\\\", \\\"limit\\\": 2.5e1}\", \"call_id\": \"call_a\", \"name\": \"search\"}}",
+          "{\"type\": \"response.completed\", \"response\": {\"id\": \"resp_1\", \"status\": \"completed\"}}"
+        ]
+      ],
+      "expected": "[{\"completed\": [], \"partial\": [{\"id\": \"call_a\", \"name\": \"search\", \"arguments\": {}, \"index\": 0, \"complete\": false}]}, {\"completed\": [], \"partial\": [{\"id\": \"call_a\", \"name\": \"search\", \"arguments\": {\"query\": \"caf\"}, \"index\": 0, \"complete\": false}]}, {\"completed\": [], \"partial\": [{\"id\": \"call_a\", \"name\": \"search\", \"arguments\": {\"query\": \"café 🌍\", \"limit\": 25.0}, \"index\": 0, \"complete\": false}]}, {\"completed\": [{\"id\": \"call_a\", \"name\": \"search\", \"arguments\": {\"query\": \"café 🌍\", \"limit\": 25.0}, \"index\": 0}], \"partial\": [{\"id\": \"call_a\", \"name\": \"search\", \"arguments\": {\"query\": \"café 🌍\", \"limit\": 25.0}, \"index\": 0, \"complete\": true}]}, {\"completed\": [], \"partial\": [{\"id\": \"call_a\", \"name\": \"search\", \"arguments\": {\"query\": \"café 🌍\", \"limit\": 25.0}, \"index\": 0, \"complete\": true}]}, {\"completed\": [], \"partial\": [{\"id\": \"call_a\", \"name\": \"search\", \"arguments\": {\"query\": \"café 🌍\", \"limit\": 25.0}, \"index\": 0, \"complete\": true}]}, {\"completed\": [], \"partial\": [{\"id\": \"call_a\", \"name\": \"search\", \"arguments\": {\"query\": \"café 🌍\", \"limit\": 25.0}, \"index\": 0, \"complete\": true}]}]"
+    },
+    {
+      "id": "accumulate.anthropic",
+      "fn": "toolCallAccumulate",
+      "args": [
+        "anthropic",
+        [
+          "{\"type\": \"message_start\", \"message\": {\"id\": \"msg_1\", \"type\": \"message\", \"role\": \"assistant\", \"content\": []}}",
+          "{\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}",
+          "{\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"Checking.\"}}",
+          "{\"type\": \"content_block_stop\", \"index\": 0}",
+          "{\"type\": \"content_block_start\", \"index\": 1, \"content_block\": {\"type\": \"tool_use\", \"id\": \"toolu_1\", \"name\": \"get_weather\", \"input\": {}}}",
+          "{\"type\": \"content_block_delta\", \"index\": 1, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"{\\\"city\\\": \\\"San\"}}",
+          "{\"type\": \"content_block_delta\", \"index\": 1, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \" Francisco\\\", \\\"units\\\": [\\\"f\\\", null, true]}\"}}",
+          "{\"type\": \"content_block_stop\", \"index\": 1}",
+          "{\"type\": \"content_block_start\", \"index\": 2, \"content_block\": {\"type\": \"tool_use\", \"id\": \"toolu_2\", \"name\": \"get_time\", \"input\": {}}}",
+          "{\"type\": \"content_block_stop\", \"index\": 2}",
+          "{\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"tool_use\"}}",
+          "{\"type\": \"message_stop\"}"
+        ]
+      ],
+      "expected": "[{\"completed\": [], \"partial\": []}, {\"completed\": [], \"partial\": []}, {\"completed\": [], \"partial\": []}, {\"completed\": [], \"partial\": []}, {\"completed\": [], \"partial\": [{\"id\": \"toolu_1\", \"name\": \"get_weather\", \"arguments\": {}, \"index\": 1, \"complete\": false}]}, {\"completed\": [], \"partial\": [{\"id\": \"toolu_1\", \"name\": \"get_weather\", \"arguments\": {\"city\": \"San\"}, \"index\": 1, \"complete\": false}]}, {\"completed\": [], \"partial\": [{\"id\": \"toolu_1\", \"name\": \"get_weather\", \"arguments\": {\"city\": \"San Francisco\", \"units\": [\"f\", null, true]}, \"index\": 1, \"complete\": false}]}, {\"completed\": [{\"id\": \"toolu_1\", \"name\": \"get_weather\", \"arguments\": {\"city\": \"San Francisco\", \"units\": [\"f\", null, true]}, \"index\": 1}], \"partial\": [{\"id\": \"toolu_1\", \"name\": \"get_weather\", \"arguments\": {\"city\": \"San Francisco\", \"units\": [\"f\", null, true]}, \"index\": 1, \"complete\": true}]}, {\"completed\": [], \"partial\": [{\"id\": \"toolu_1\", \"name\": \"get_weather\", \"arguments\": {\"city\": \"San Francisco\", \"units\": [\"f\", null, true]}, \"index\": 1, \"complete\": true}, {\"id\": \"toolu_2\", \"name\": \"get_time\", \"arguments\": {}, \"index\": 2, \"complete\": false}]}, {\"completed\": [{\"id\": \"toolu_2\", \"name\": \"get_time\", \"arguments\": {}, \"index\": 2}], \"partial\": [{\"id\": \"toolu_1\", \"name\": \"get_weather\", \"arguments\": {\"city\": \"San Francisco\", \"units\": [\"f\", null, true]}, \"index\": 1, \"complete\": true}, {\"id\": \"toolu_2\", \"name\": \"get_time\", \"arguments\": {}, \"index\": 2, \"complete\": true}]}, {\"completed\": [], \"partial\": [{\"id\": \"toolu_1\", \"name\": \"get_weather\", \"arguments\": {\"city\": \"San Francisco\", \"units\": [\"f\", null, true]}, \"index\": 1, \"complete\": true}, {\"id\": \"toolu_2\", \"name\": \"get_time\", \"arguments\": {}, \"index\": 2, \"complete\": true}]}, {\"completed\": [], \"partial\": [{\"id\": \"toolu_1\", \"name\": \"get_weather\", \"arguments\": {\"city\": \"San Francisco\", \"units\": [\"f\", null, true]}, \"index\": 1, \"complete\": true}, {\"id\": \"toolu_2\", \"name\": \"get_time\", \"arguments\": {}, \"index\": 2, \"complete\": true}]}, {\"completed\": [], \"partial\": [{\"id\": \"toolu_1\", \"name\": \"get_weather\", \"arguments\": {\"city\": \"San Francisco\", \"units\": [\"f\", null, true]}, \"index\": 1, \"complete\": true}, {\"id\": \"toolu_2\", \"name\": \"get_time\", \"arguments\": {}, \"index\": 2, \"complete\": true}]}]"
+    },
+    {
+      "id": "accumulate.gemini",
+      "fn": "toolCallAccumulate",
+      "args": [
+        "gemini",
+        [
+          "{\"candidates\": [{\"content\": {\"parts\": [{\"text\": \"Looking up.\"}], \"role\": \"model\"}, \"index\": 0}]}",
+          "{\"candidates\": [{\"content\": {\"parts\": [{\"functionCall\": {\"name\": \"get_weather\", \"args\": {\"city\": \"Paris\", \"n\": 123456789012345678901234567890}}}], \"role\": \"model\"}, \"index\": 0}]}",
+          "{\"candidates\": [{\"content\": {\"parts\": [{\"functionCall\": {\"name\": \"get_weather\", \"args\": {\"city\": \"Tokyo\"}}}, {\"functionCall\": {\"name\": \"get_time\"}}], \"role\": \"model\"}, \"finishReason\": \"STOP\", \"index\": 0}]}"
+        ]
+      ],
+      "expected": "[{\"completed\": [], \"partial\": []}, {\"completed\": [{\"id\": null, \"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\", \"n\": 123456789012345678901234567890}, \"index\": 0}], \"partial\": [{\"id\": null, \"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\", \"n\": 123456789012345678901234567890}, \"index\": 0, \"complete\": true}]}, {\"completed\": [{\"id\": null, \"name\": \"get_weather\", \"arguments\": {\"city\": \"Tokyo\"}, \"index\": 1}, {\"id\": null, \"name\": \"get_time\", \"arguments\": {}, \"index\": 2}], \"partial\": [{\"id\": null, \"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\", \"n\": 123456789012345678901234567890}, \"index\": 0, \"complete\": true}, {\"id\": null, \"name\": \"get_weather\", \"arguments\": {\"city\": \"Tokyo\"}, \"index\": 1, \"complete\": true}, {\"id\": null, \"name\": \"get_time\", \"arguments\": {}, \"index\": 2, \"complete\": true}]}, {\"completed\": [], \"partial\": [{\"id\": null, \"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\", \"n\": 123456789012345678901234567890}, \"index\": 0, \"complete\": true}, {\"id\": null, \"name\": \"get_weather\", \"arguments\": {\"city\": \"Tokyo\"}, \"index\": 1, \"complete\": true}, {\"id\": null, \"name\": \"get_time\", \"arguments\": {}, \"index\": 2, \"complete\": true}]}]"
     }
   ]
 }
