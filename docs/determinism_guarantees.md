@@ -85,7 +85,13 @@ Blocks never silently repair input:
 * `template` raises on missing variables (and, in strict mode, unused ones).
 * `parse_tool_call` raises when it finds no call, or more than one.
 * `validate_schema` raises `SchemaError` for keywords it does not implement,
-  rather than ignoring them.
+  except `x-*` vendor keys, which are annotations (since 2.1). The opt-in
+  `dialect="2020-12"` treats unknown keywords as annotations, as that draft
+  specifies; its ECMA-262 patterns stop with `SchemaError`
+  (`schema.pattern_limit`) after a fixed budget of 10,000,000 regex engine steps
+  (instructions executed, start positions tried, characters scanned; lookarounds
+  included), counted and never timed. The engine and its step counts are frozen
+  within a minor version.
 
 ## Canonical encoding used by `hash_content`
 

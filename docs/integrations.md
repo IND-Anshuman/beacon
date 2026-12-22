@@ -31,8 +31,21 @@ The sections below cover OpenAI, LangChain, LlamaIndex, Pydantic AI and DSPy
 in depth. The others are
 documented in their module docstrings (`help(beacon.integrations.mcp)`).
 
-Tested against: openai 2.x, langchain-core 1.x, llama-index-core 0.14,
-pydantic-ai 2.x, dspy 3.x.
+**Tier 1** (eight integrations): OpenAI, Anthropic, Gemini, LiteLLM,
+LangChain, Pydantic AI, LlamaIndex and DSPy. CI tests each against the real
+package: openai 2.x, langchain-core 1.x, llama-index-core 0.14, pydantic-ai 2.x
+and dspy 3.x on every change, and anthropic, google-genai and litellm through
+`tests/test_integration_*_real.py`. Those three files build the SDK's own
+response types offline (no network, no API key) and are skipped when the SDK
+isn't installed. A weekly job (integrations-weekly.yml) installs the latest
+release of every extra, runs all integration tests and opens or updates one
+issue, "Weekly integrations: failures", when something breaks.
+
+**Experimental** (the other ten): OpenAI Agents SDK, MCP, Haystack, CrewAI,
+AutoGen, Agno, smolagents, Strands Agents, Semantic Kernel and OpenTelemetry.
+They are tested only against fake objects shaped like the framework's, so a
+framework release that changes its output objects can break them without CI
+noticing.
 
 ## OpenAI SDK
 

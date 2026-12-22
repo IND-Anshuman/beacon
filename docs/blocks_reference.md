@@ -131,6 +131,10 @@ offset):
 | `duplicate_keys` | duplicate object keys (last value wins) |
 | `leading_zeros` | `007` → `7` |
 | `truncated` | input cut off early: open containers and strings are closed |
+| `invalid_escape` | unknown `\q` escapes (kept as `q`) and bad or unpaired `\u` escapes (replaced by U+FFFD) |
+| `missing_comma` | a `,` missing between array items or object members |
+| `missing_colon` | a `:` missing after an object key |
+| `number_format` | `1.` / `1.e5` (no digit after the decimal point) |
 
 Big integers need no repair — they are preserved exactly (as `int`), the same
 as `extract_json`.
@@ -144,6 +148,42 @@ set to `True`, and the final `truncated` repair names the brackets it closed
 (`== bool(repairs)`), `incomplete`. `schema=` validates the repaired value with
 `validate_schema`.
 
+## Repair contract
+
+`repair_json` makes four promises. They hold for every input and are checked by
+property tests and a fuzz target (`repair_contract`). "Repaired text" means the
+canonical JSON of the returned value.
+
+1. **Valid JSON is untouched.** Strict JSON in gives an equal value, an empty
+   `repairs` list and `incomplete == False`.
+2. **Idempotent.** Repairing the repaired text gives the same text and reports
+   no repairs.
+3. **Deterministic.** The same input always gives the same value and the same
+   ordered `repairs`.
+4. **Every change is listed.** Each fix-up, including truncation, appears in
+   `repairs`. One documented exception: content after the first complete value
+   is ignored without an entry (see "document-oriented" above).
+
+`repair_json` runs in time linear in the input size.
+
+### Differential check
+
+`benches/repair_differential.py` runs a seeded set of inputs (generated valid
+JSON, the same JSON with one model-style defect, and shapes reported upstream
+as "corrupts valid JSON") through beacon and, when installed, the
+`json_repair` package, and checks each against promises 1 to 3. Run with
+`--cases 3000 --seed 0` against `json_repair` 0.64.2:
+
+| Library | valid inputs changed | not idempotent | nondeterministic | raised on mangled input |
+| --- | --- | --- | --- | --- |
+| beacon | 0 of 3,015 | 0 of 3,000 | 0 | 652 of 3,000 |
+| json_repair | 85 of 3,015 | 0 of 3,000 | 0 | 0 |
+
+All 85 `json_repair` cases are the valid document `""` (an empty string),
+which it returns as empty output. beacon raises `MalformedOutputError` where it
+cannot repair the input without guessing; `json_repair` always returns
+something. The run says nothing about which repair of broken input is "right",
+only whether the contract holds. A 400-case run is part of the test suite.
 ## parse_partial
 
 ```python
@@ -165,7 +205,24 @@ converge to that value at the final prefix.
 
 `PartialResult` fields: `value` (the structure parsed so far, closed),
 `complete` (`True` iff the whole input is one JSON value, ignoring trailing
-whitespace), `consumed` (code points consumed into `value`).
+whitespace), `consumed` (code points consumed into `value`), `in_progress`
+(JSON Pointers of the values that may still change: the open containers from
+the root down, then a cut-off string or a number touching the end of the
+text; empty when `complete`). A value not listed is final, so a UI can render
+it without waiting for the rest.
+
+Promises (tested and fuzzed):
+
+- An unfinished value is never reported as final. `complete` is `False` until
+  the whole value has arrived, and `in_progress` lists every value that may
+  still change.
+- It never invents structure. Text that is not JSON gives `None`, never `{}`.
+- Total work is linear in the input length.
+
+```python
+>>> parse_partial('{"title": "Done", "body": "Hel').in_progress
+('', '/body')
+```
 
 ```python
 >>> r = parse_partial('{"intent": "canc')
@@ -180,7 +237,7 @@ parse_tool_call(text) -> {"name": str, "arguments": dict}
 parse_tool_calls(text, *, include_format=False) -> list[dict]
 ```
 
-Formats are tried in tiers; the first tier that finds anything wins:
+Formats are tried in tiers; the first tier that finds anything wins. Tier 4 (model chat templates) is tried only when tiers 1 to 3 found nothing or failed, so every input that parsed before parses identically:
 
 | Tier | Format id | Example |
 | --- | --- | --- |
@@ -191,10 +248,16 @@ Formats are tried in tiers; the first tier that finds anything wins:
 | | `xml_invoke` | `<invoke name="f"><parameter name="k">v</parameter></invoke>` |
 | 2 JSON | `json` | `{"name", "arguments"\|"parameters"\|"input"\|"args"}`, `{"type": "tool_use", ...}`, `{"function": {...}}`, `{"tool_calls": [...]}`, `{"function_call": {...}}`, or an array of calls |
 | 3 call syntax | `python` | `search(query="rust", limit=5)` |
+| 4 model templates | `harmony` | gpt-oss: `<\|channel\|>commentary to=functions.f <\|constrain\|>json<\|message\|>{...}<\|call\|>` |
+|  | `deepseek` | DeepSeek V3: `<｜tool▁call▁begin｜>function<｜tool▁sep｜>f` + fenced JSON; V3.1/V3.2: `<｜tool▁call▁begin｜>f<｜tool▁sep｜>{...}<｜tool▁call▁end｜>` |
+|  | `kimi` | Kimi K2: `<\|tool_call_begin\|>functions.f:0<\|tool_call_argument_begin\|>{...}<\|tool_call_end\|>` |
+|  | `glm` | GLM 4.5/4.7: `<tool_call>f<arg_key>k</arg_key><arg_value>v</arg_value></tool_call>` |
+|  | `qwen_xml` | Qwen3-Coder: `<tool_call>\n<function=f>\n<parameter=k>\nv\n</parameter>\n</function>\n</tool_call>` (one or more per message; a value that parses as JSON is JSON, else a string; whitespace around values is trimmed) |
 
 Details:
 
-* Within tier 1, calls are returned in text order.
+* Within tier 1, calls are returned in text order. Within tier 4, the first format whose markers appear decides, in the order listed; a malformed call in it raises `MalformedOutputError`.
+* MiniMax M2 (`xml_invoke`), Granite `<|tool_call|>[...]` (`json`) and Llama 4 `[f(a=1)]` (`python`) are read by the existing tiers.
 * JSON objects only count as calls when they have a call shape. For the plain
   `name` + arguments shape, only `name`, one arguments key, and `id`, `type`,
   `call_id`, `index` may be present. `{"name": "Alice", "age": 3}` is data,
@@ -214,9 +277,18 @@ Details:
 ## validate_schema
 
 ```python
-validate_schema(instance, schema) -> None       # raises SchemaValidationError
-schema_errors(instance, schema) -> list[{"path", "keyword", "message"}]
+validate_schema(instance, schema, *, dialect="beacon", assert_formats=False) -> None  # raises SchemaValidationError
+schema_errors(instance, schema, *, dialect="beacon", assert_formats=False) -> list[{"path", "keyword", "message"}]
+Schema(schema, *, dialect="beacon", assert_formats=False)  # compiled once; options fixed at compile time
 ```
+
+JavaScript takes the options as an object: `schemaErrors(x, s, {dialect: '2020-12', assertFormats: true})`,
+`new Schema(s, {dialect: '2020-12'})`. The C ABI has
+`beacon_schema_errors_dialect(instance, schema, dialect)`. Any other dialect
+name raises a plain `ValueError` in Python (it has no `.code`) and throws a
+`BeaconError` with code `schema.invalid_dialect` in JS; the C ABI reports the
+same code. Passing options that differ from a compiled
+`Schema`'s own also raises `ValueError` / throws.
 
 **Supported keywords** (JSON Schema 2020-12 subset): `$ref` (local `#...`
 pointers only), `$defs`, `definitions`, `type`, `enum`, `const`, `minLength`,
@@ -230,17 +302,79 @@ pointers only), `$defs`, `definitions`, `type`, `enum`, `const`, `minLength`,
 **Ignored annotations:** `$schema`, `$id`, `$comment`, `$anchor`, `title`,
 `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`,
 `format`, `contentEncoding`, `contentMediaType`, `contentSchema`,
-`discriminator`, `$vocabulary`.
+`discriminator`, `$vocabulary`, and every vendor key starting with `x-` (since
+2.1, in both dialects).
 
-**Any other keyword raises `SchemaError`.** The schema is checked fully
-before validation, so a bad schema fails for every instance.
+**Any other keyword raises `SchemaError`** under the default `dialect="beacon"`
+(code `schema.invalid`, for example `unsupported schema keyword "foo" at '#'`).
+OpenAPI's `nullable` raises `SchemaError` in both dialects with code
+`schema.nullable` and a message that gives the JSON Schema form, such as
+`{"type": ["string", "null"]}`. The schema is checked fully before validation,
+so a bad schema fails for every instance. As part of the `x-*` change, a `$ref`
+into a subtree under an `x-*` key is checked and compiled the same way (under
+2020-12 so is a `$ref` into any position the walk skips, such as OpenAPI's
+`components`). Under the default dialect other schemas keep their 2.0 results.
+
+**`dialect="2020-12"`** (opt-in) follows JSON Schema draft 2020-12 more closely:
+
+* Unknown keywords are annotations instead of errors. `$dynamicRef` is still
+  rejected (not implemented).
+* `pattern` and `patternProperties` are ECMA-262 regexes compiled with the `u`
+  flag, so look-around, backreferences and `\p{…}` work; `\d` and `\w` are
+  ASCII-only, as in JavaScript. The `u` flag also applies JavaScript's strict
+  escape rules: identity escapes such as `\:` or `\-` outside a class are
+  rejected with `SchemaError` (write `:` or `\x3a`).
+* `$ref: "#name"` resolves a `$anchor`. `$anchor` names are global to the
+  document, not scoped to a `$id`: two anchors with the same name anywhere in
+  the schema raise `SchemaError`, as does a missing one.
+* `$id` does not change the base URI for `$ref`; refs that rely on it are unsupported.
+* A local `$ref` fragment is percent-decoded before it is read as a JSON Pointer (RFC 6901 §6), so
+  `#/$defs/percent%25field` finds the key `percent%field`. The default dialect reads the fragment as written.
+* `unevaluatedItems` is supported. It sees items evaluated by `prefixItems`,
+  `items`, `contains` and by passing in-place applicators (`$ref`, `allOf`,
+  `anyOf`, `oneOf`, `if`/`then`/`else`). Its errors come after
+  `unevaluatedProperties`.
+* **Step limit.** A pattern longer than 1,000 characters, or one that needs
+  more than 10,000,000 regex engine steps on a single string, raises `SchemaError` with code `schema.pattern_limit` instead of
+  running for ever. A step is one executed instruction, one start position tried, or one character scanned or compared; lookarounds, successful or not, count like any other work. The budget covers every start position
+  and lookaround of that string. The limit counts steps and never reads a clock, so the
+  same pattern and input always fail the same way. For example `^(a+)+$` on
+  `"aaa…a!"` (30 `a`s) hits it at once. Anchor patterns and avoid nested
+  quantifiers to stay well inside it. The step budget is per string and per
+  pattern, and backtracking memory is bounded by it. An `$anchor` inside a
+  skipped subtree (`x-*`, unknown keywords) cannot be a `$ref` target. The
+  engine and the step counts are frozen
+  within a minor version, so a pattern that passes keeps passing until the
+  next minor release.
+
+**Conformance.** `dialect="2020-12"` runs the official
+[JSON-Schema-Test-Suite](https://github.com/json-schema-org/JSON-Schema-Test-Suite) (draft 2020-12, top-level files,
+commit `2196a531f341776adcf2e32601621d6db5c03c15`) in CI: **1,145 of 1,265 tests pass (90.5%)**. The other 120 are
+skipped for two documented limits: `$dynamicRef` (not implemented, 44 tests) and 76 tests that need `$id`-based
+reference resolution or another document. Of those 76, 38 are same-document refs addressed by `$id` or URN. The other
+38 refer to another document: 31 in `refRemote.json`, plus the 2020-12 metaschema (`defs.json`, `ref.json`), a detached
+`$dynamicAnchor` document (`dynamicRef.json`) and a custom `$schema` metaschema (`vocabulary.json`). `$id` base-URI
+resolution is not implemented in 2.1.
+Two independent oracles agree with beacon on the same schemas: `jsonschema` (Python, hypothesis-generated instances)
+and `boon` (Rust). The one known disagreement is `multipleOf` on floats beyond 2^53, which beacon reads as the decimal
+the number is written as. The list of skipped tests is `tests/json_schema_suite_skip.txt`.
+
+**`format` is an annotation by default**, so `{"type": "string", "format":
+"email"}` accepts any string. With `assert_formats=True` (either dialect) these
+formats are checked by hand-written ASCII checks that follow their RFCs:
+`date`, `time`, `date-time` (RFC 3339; leap seconds only at 23:59:60 UTC),
+`email` (RFC 5321 mailbox, including quoted local parts and address literals),
+`ipv4` (no leading zeros), `ipv6` (RFC 4291, no zone index), `uuid`, `uri`
+(RFC 3986 absolute URI) and `json-pointer` (RFC 6901). Any other format is
+accepted. A failure is reported with keyword `format`.
 
 Semantics:
 
 * **No coercion.** `"42"` is not a number. `True` is not an integer. `1.0` *is*
   an integer (JSON Schema rule).
-* String lengths count code points. `pattern` uses Rust regex syntax (no
-  look-around or backreferences) and is unanchored, as in JSON Schema.
+* String lengths count code points. `pattern` is unanchored, as in JSON
+  Schema. Under the default dialect it uses Rust regex syntax (no look-around
+  or backreferences, linear time); under `dialect="2020-12"` it is ECMA-262.
 * `multipleOf` is exact for decimals (`0.3` is a multiple of `0.1`).
 * `enum`/`const`/`uniqueItems` use JSON equality (`1 == 1.0`, key order
   ignored, `True != 1`).
@@ -506,12 +640,17 @@ Codes are stable (see the compatibility rules in
 | `tool_call.unrecognized` | tagged content that isn't a call | `MalformedOutputError` |
 | `tool_call.positional_argument` | `f(q=1, 2)` | `MalformedOutputError` |
 | `tool_call.duplicate_argument` | `f(q=1, q=2)` | `MalformedOutputError` |
+| `tool_call.invalid_event` | `ToolCallAccumulator`: a tool-call event field has the wrong type, or refers to a call that never started | `MalformedOutputError` |
+| `tool_call.invalid_provider` | `ToolCallAccumulator`: unknown provider name | `ValueError` |
 | `tool_call.duplicate_key`, `tool_call.expected_key`, `tool_call.expected_colon`, `tool_call.expected_comma`, `tool_call.expected_value`, `tool_call.unterminated_string`, `tool_call.invalid_escape`, `tool_call.unexpected_end`, `tool_call.trailing_characters`, `tool_call.too_deep` | call-syntax literals | `MalformedOutputError` |
 | `template.unmatched_close`, `template.unterminated`, `template.nested_brace`, `template.empty_name`, `template.format_spec`, `template.invalid_name`, `template.unknown_conversion` | template syntax | `TemplateSyntaxError` |
 | `template.missing_variable` | strict mode | `MissingVariableError` |
 | `template.extra_variable` | strict mode | `ExtraVariableError` |
 | `schema.validation_failed` | instance invalid | `SchemaValidationError` |
 | `schema.invalid` | schema invalid / unsupported | `SchemaError` |
+| `schema.nullable` | OpenAPI `nullable` in a schema | `SchemaError` |
+| `schema.pattern_limit` | `dialect="2020-12"` pattern over 1,000 characters or 10,000,000 regex engine steps | `SchemaError` |
+| `schema.invalid_dialect` | unknown `dialect` name | `ValueError` (Python: no `.code`; JS and C ABI: this code) |
 | `snapshot.mismatch`, `snapshot.missing` | snapshot tests | `SnapshotMismatchError` |
 | `openai.no_content`, `openai.unknown_tool` | OpenAI integration | `MalformedOutputError` |
 

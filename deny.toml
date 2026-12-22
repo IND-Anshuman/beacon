@@ -1,0 +1,42 @@
+# cargo-deny policy for the published crates (beacon-core and the crates that
+# build on it). Run locally with `cargo deny check`; CI runs it in the
+# `cargo-deny` job of .github/workflows/ci.yml.
+
+[graph]
+# Dev-only crates (criterion, the boon oracle, proptest, ...) are never shipped
+# in a published artifact, so their licences and duplicates are not checked.
+exclude-dev = true
+
+[licenses]
+# Only these licences may appear in the dependency graph of what beacon ships.
+# An "A OR B" licence passes when either side is on the list.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "ISC",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+# Apache-2.0 plus the LLVM exception, which only widens what Apache-2.0 allows.
+# target-lexicon is a build-time dependency of pyo3 and is not linked into any
+# artifact. Scoped to the one crate rather than allowing the licence everywhere.
+exceptions = [
+    { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "target-lexicon" },
+]
+
+[advisories]
+# Yanked crates are errors. Security advisories are errors too (the default).
+yanked = "deny"
+
+[bans]
+# Two versions of one crate are allowed but visible in the log.
+multiple-versions = "warn"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

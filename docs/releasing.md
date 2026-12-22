@@ -4,13 +4,20 @@ This is the checklist for cutting a release. **Claude never runs these steps**:
 publishing to PyPI, npm and crates.io is a credentialed, irreversible action on
 your accounts. You run the real publish.
 
-One GitHub Release publishes **all three registries at the same version**:
+One GitHub Release publishes **all three registries at the same version**.
+`beacon-stream` (the slim engine) publishes first, because `llm-beacon` pins it
+exactly:
 
 | Registry | Package | Built by the `Release` workflow job |
 | --- | --- | --- |
+| PyPI | `beacon-stream` | `stream-wheels` (6 platforms, abi3, size-gated) + `stream-sdist` |
+| npm | `beacon-stream` | `stream-npm-package` (wasm + wasm-opt, tested, size-gated, `npm pack`) |
 | PyPI | `llm-beacon` | `wheels` (6 platforms, abi3) + `sdist` |
 | npm | `llm-beacon` | `npm-package` (wasm + bindings, smoke-tested, `npm pack`) |
 | crates.io | `beacon-core` | `crate-package` (`cargo publish --dry-run`) |
+
+The `sbom` job also writes CycloneDX SBOMs (`cargo cyclonedx`), and
+`attach-sbom` uploads them to the GitHub Release.
 
 The workflow (`.github/workflows/release.yml`) runs **verify → build everything
 → publish**:
@@ -19,8 +26,10 @@ The workflow (`.github/workflows/release.yml`) runs **verify → build everythin
   if any manifest, lockfile or changelog disagrees with the tag.
 - **build**: nothing is published unless every artifact for every registry
   built and passed its checks.
-- **publish**: each publish job skips a version that is already live, so
-  re-running a partly failed release is safe.
+- **publish**, in order: `beacon-stream` on PyPI and npm; then `llm-beacon`
+  (PyPI waits for `beacon-stream` on PyPI, npm for `beacon-stream` on npm);
+  then `beacon-core` on crates.io. Each publish job skips a version that is
+  already live, so re-running a partly failed release is safe.
 
 ## 0. One-time setup (trusted publishing, no stored tokens)
 
@@ -31,7 +40,9 @@ publisher is GitHub Actions, repository `IND-Anshuman/beacon`, workflow
 | Registry | Where to configure | Environment |
 | --- | --- | --- |
 | PyPI | project `llm-beacon` → *Publishing* → *Add a trusted publisher* (likely done already: 0.1.0 and 0.3.0 went out this way) | `pypi` |
+| PyPI | project `beacon-stream`: it does not exist yet, so add a *pending* publisher at *Your account* → *Publishing* before the first release | `pypi` |
 | npm | package `llm-beacon` → *Settings* → *Trusted Publisher* → GitHub Actions | `npm` |
+| npm | package `beacon-stream`: npm needs the package to exist before a trusted publisher can be attached, so publish a first version with a token (`NPM_TOKEN` on the `npm` environment), then configure *Trusted Publisher* | `npm` |
 | crates.io | crate `beacon-core` → *Settings* → *Trusted Publishing* → *Add* | `crates-io` |
 
 Then, in GitHub → *Settings* → *Environments*, make sure `pypi`, `npm` and
@@ -52,12 +63,16 @@ both weekly; when adding a step by hand, pin it the same way.
 ## 1. Cut a release
 
 1. Choose the version. Set it in `Cargo.toml` (`[workspace.package] version`),
-   `pyproject.toml` (`[project] version`) and
-   `crates/beacon-js/pkg/package.json` (`version`).
+   `pyproject.toml` (`[project] version` and the `beacon-stream==X.Y.Z` pin),
+   `crates/beacon-js/pkg/package.json` (`version` and the `beacon-stream`
+   dependency), `crates/beacon-stream-python/pyproject.toml`,
+   `crates/beacon-stream-js/pkg/package.json` and
+   `crates/beacon-stream-js/Cargo.toml`.
 2. Refresh the lockfiles:
    ```bash
    cargo check --workspace
    cargo check --manifest-path crates/beacon-js/Cargo.toml
+   cargo check --manifest-path crates/beacon-stream-js/Cargo.toml
    ```
 3. Rename the `[Unreleased]` section in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD`.
    Add a matching `## X.Y.Z · YYYY-MM-DD` section to
@@ -69,8 +84,8 @@ both weekly; when adding a step by hand, pin it the same way.
    ticked. It builds and verifies everything and publishes nothing.
 7. Publish a GitHub Release with tag `vX.Y.Z`. The workflow does the rest.
 8. Confirm:
-   - `pip install llm-beacon==X.Y.Z`
-   - `npm view llm-beacon version`
+   - `pip install llm-beacon==X.Y.Z` (also installs `beacon-stream==X.Y.Z`)
+   - `npm view llm-beacon version` and `npm view beacon-stream version`
    - `cargo search beacon-core`
 
 `crates/beacon-js/Cargo.toml` and `crates/beacon-wasm/Cargo.toml` are
@@ -117,7 +132,9 @@ binary, which matches the `wasm-bindgen` crate pinned in
 
 ## 3. What CI enforces on every push
 
-- `scripts/check_versions.py`: the version agrees across all 9 locations.
+- `scripts/check_versions.py`: the version agrees across every manifest,
+  lockfile, `beacon-stream` pin and changelog.
+- `cargo deny check` (`deny.toml`): licences, advisories, yanked crates, sources.
 - `cargo fmt --check` for the workspace **and** the excluded `beacon-js` /
   `beacon-wasm` crates, plus clippy (default and `--no-default-features`) and
   `cargo test` (this includes the `beacon-ffi` corpus conformance test).
