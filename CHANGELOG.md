@@ -99,7 +99,7 @@ formats, still re-parse the buffer on closing chunks and stay quadratic. A
 `glm` call is now emitted when its `</tool_call>` arrives (a prefix of it
 could be emitted before).
 
-## [2.1.0] - 2026-12-13
+## [2.1.0] - not released separately (first shipped in 2.2.0)
 
 The slim `beacon-stream` engine packages, compiled schemas, an opt-in JSON Schema 2020-12 dialect, and the Python speed work. A call that worked in 2.0.0 returns the same value, except for the inputs listed under Behaviour changes.
 

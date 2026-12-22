@@ -99,7 +99,7 @@ jobs:
       - name: Build and install wheel
         shell: bash
         run: |
-          python -m pip install --upgrade pip maturin pytest pyyaml pydantic
+          python -m pip install --upgrade pip maturin pytest pyyaml pydantic "hypothesis>=6"
           python scripts/dev_install.py --release
       - name: Tests (snapshots must match byte for byte on every OS)
         run: python -m pytest -p no:cacheprovider --ignore=tests/test_json_schema_suite.py --ignore=tests/test_schema_oracle.py
@@ -132,7 +132,7 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: |
-          python -m pip install maturin pytest pyyaml pydantic
+          python -m pip install maturin pytest pyyaml pydantic "hypothesis>=6"
           python scripts/dev_install.py --release
           python -X utf8 -m pytest -p no:cacheprovider
 

@@ -1,6 +1,7 @@
 //! Safe-repair contract (see the `repair` rustdoc): valid JSON is untouched,
 //! repair is idempotent and deterministic, every change is listed, and the work
 //! is linear in the input size.
+#![cfg(feature = "engine")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use beacon_core::json::{parse_document, parse_value_at};

@@ -65,10 +65,7 @@ pub struct CompiledSchemaHandle {
 }
 
 /// `dialect` defaults to `"beacon"`, `assert_formats` to `false`.
-fn schema_options(
-    dialect: Option<String>,
-    assert_formats: Option<bool>,
-) -> Result<validate_schema::Options, JsValue> {
+fn schema_options(dialect: Option<String>, assert_formats: Option<bool>) -> Result<validate_schema::Options, JsValue> {
     let dialect = validate_schema::Dialect::parse(dialect.as_deref().unwrap_or("beacon")).map_err(to_err)?;
     Ok(validate_schema::Options { dialect, assert_formats: assert_formats.unwrap_or(false) })
 }

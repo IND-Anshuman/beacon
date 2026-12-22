@@ -329,6 +329,8 @@ fn split<'a>(text: &'a str, cuts: &[usize]) -> Vec<&'a str> {
     points.windows(2).map(|w| &text[w[0]..w[1]]).collect()
 }
 
+type BuildEvents = fn(&str, &[&str]) -> Vec<Value>;
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
@@ -337,7 +339,7 @@ proptest! {
         let text = Value::Object(args.clone()).to_json();
         let frags = split(&text, &cuts);
         prop_assert_eq!(frags.concat(), text.clone());
-        let builders: [(&str, fn(&str, &[&str]) -> Vec<Value>); 3] =
+        let builders: [(&str, BuildEvents); 3] =
             [("openai", openai_events), ("openai_responses", responses_events), ("anthropic", anthropic_events)];
         for (provider, build) in builders {
             let whole = collect(provider, &build("lookup", &[&text]));

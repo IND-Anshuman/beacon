@@ -13,7 +13,7 @@ across versions. Every change is reviewed against
 git clone https://github.com/IND-Anshuman/beacon.git && cd beacon
 python -m venv .venv
 . .venv/bin/activate              # Windows: .venv\Scripts\activate
-pip install maturin pytest pyyaml pydantic
+pip install maturin pytest pyyaml pydantic hypothesis
 maturin develop                   # builds the Rust extension into the venv
 pytest
 cargo test --no-default-features  # pure-Rust core, no Python needed
