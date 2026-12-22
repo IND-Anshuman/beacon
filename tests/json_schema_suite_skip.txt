@@ -1,0 +1,125 @@
+# Tests from the vendored JSON-Schema-Test-Suite (draft 2020-12) that beacon's dialect="2020-12" does not pass.
+# Format: file::group description::test description  # reason
+# Allowed reasons: $dynamicRef | remote refs | optional/format | optional/ float or bignum
+# tests/test_json_schema_suite.py runs every entry and fails when one starts passing, so this list cannot rot.
+# Generated from the failures of the first run; each reason is a documented limit (docs/blocks_reference.md).
+anchor.json::Location-independent identifier with absolute URI::match  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+anchor.json::Location-independent identifier with absolute URI::mismatch  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+anchor.json::Location-independent identifier with base URI change in subschema::match  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+anchor.json::Location-independent identifier with base URI change in subschema::mismatch  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+anchor.json::same $anchor with different base uri::$ref resolves to /$defs/A/allOf/1  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+anchor.json::same $anchor with different base uri::$ref does not resolve to /$defs/A/allOf/0  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+defs.json::validate definition against metaschema::valid definition schema  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+defs.json::validate definition against metaschema::invalid definition schema  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+dynamicRef.json::A $dynamicRef to a $dynamicAnchor in the same schema resource behaves like a normal $ref to an $anchor::An array of strings is valid  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::A $dynamicRef to a $dynamicAnchor in the same schema resource behaves like a normal $ref to an $anchor::An array containing non-strings is invalid  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::A $dynamicRef to an $anchor in the same schema resource behaves like a normal $ref to an $anchor::An array of strings is valid  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::A $dynamicRef to an $anchor in the same schema resource behaves like a normal $ref to an $anchor::An array containing non-strings is invalid  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::A $ref to a $dynamicAnchor in the same schema resource behaves like a normal $ref to an $anchor::An array of strings is valid  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::A $ref to a $dynamicAnchor in the same schema resource behaves like a normal $ref to an $anchor::An array containing non-strings is invalid  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::A $dynamicRef resolves to the first $dynamicAnchor still in scope that is encountered when the schema is evaluated::An array of strings is valid  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::A $dynamicRef resolves to the first $dynamicAnchor still in scope that is encountered when the schema is evaluated::An array containing non-strings is invalid  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::A $dynamicRef without anchor in fragment behaves identical to $ref::An array of strings is invalid  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::A $dynamicRef without anchor in fragment behaves identical to $ref::An array of numbers is valid  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::A $dynamicRef with intermediate scopes that don't include a matching $dynamicAnchor does not affect dynamic scope resolution::An array of strings is valid  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::A $dynamicRef with intermediate scopes that don't include a matching $dynamicAnchor does not affect dynamic scope resolution::An array containing non-strings is invalid  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::An $anchor with the same name as a $dynamicAnchor is not used for dynamic scope resolution::Any array is valid  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::A $dynamicRef without a matching $dynamicAnchor in the same schema resource behaves like a normal $ref to $anchor::Any array is valid  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::A $dynamicRef with a non-matching $dynamicAnchor in the same schema resource behaves like a normal $ref to $anchor::Any array is valid  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::A $dynamicRef that initially resolves to a schema with a matching $dynamicAnchor resolves to the first $dynamicAnchor in the dynamic scope::The recursive part is valid against the root  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::A $dynamicRef that initially resolves to a schema with a matching $dynamicAnchor resolves to the first $dynamicAnchor in the dynamic scope::The recursive part is not valid against the root  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::A $dynamicRef that initially resolves to a schema without a matching $dynamicAnchor behaves like a normal $ref to $anchor::The recursive part doesn't need to validate against the root  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::multiple dynamic paths to the $dynamicRef keyword::number list with number values  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::multiple dynamic paths to the $dynamicRef keyword::number list with string values  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::multiple dynamic paths to the $dynamicRef keyword::string list with number values  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::multiple dynamic paths to the $dynamicRef keyword::string list with string values  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::after leaving a dynamic scope, it is not used by a $dynamicRef::string matches /$defs/thingy, but the $dynamicRef does not stop here  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::after leaving a dynamic scope, it is not used by a $dynamicRef::first_scope is not in dynamic scope for the $dynamicRef  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::after leaving a dynamic scope, it is not used by a $dynamicRef::/then/$defs/thingy is the final stop for the $dynamicRef  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::strict-tree schema, guards against misspelled properties::instance with misspelled field  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::strict-tree schema, guards against misspelled properties::instance with correct field  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::tests for implementation dynamic anchor and reference link::incorrect parent schema  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::tests for implementation dynamic anchor and reference link::incorrect extended schema  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::tests for implementation dynamic anchor and reference link::correct extended schema  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::$ref and $dynamicAnchor are independent of order - $defs first::incorrect parent schema  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::$ref and $dynamicAnchor are independent of order - $defs first::incorrect extended schema  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::$ref and $dynamicAnchor are independent of order - $defs first::correct extended schema  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::$ref and $dynamicAnchor are independent of order - $ref first::incorrect parent schema  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::$ref and $dynamicAnchor are independent of order - $ref first::incorrect extended schema  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::$ref and $dynamicAnchor are independent of order - $ref first::correct extended schema  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::$ref to $dynamicRef finds detached $dynamicAnchor::number is valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+dynamicRef.json::$ref to $dynamicRef finds detached $dynamicAnchor::non-number is invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+dynamicRef.json::$dynamicRef points to a boolean schema::follow $dynamicRef to a true schema  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::$dynamicRef points to a boolean schema::follow $dynamicRef to a false schema  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::$dynamicRef skips over intermediate resources - direct reference::integer property passes  # $dynamicRef: not implemented (rejected with SchemaError)
+dynamicRef.json::$dynamicRef skips over intermediate resources - direct reference::string property fails  # $dynamicRef: not implemented (rejected with SchemaError)
+ref.json::remote ref, containing refs itself::remote ref valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::remote ref, containing refs itself::remote ref invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::Recursive references between schemas::valid tree  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::Recursive references between schemas::invalid tree  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::refs with relative uris and defs::invalid on inner field  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::refs with relative uris and defs::invalid on outer field  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::refs with relative uris and defs::valid on both fields  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::relative refs with absolute uris and defs::invalid on inner field  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::relative refs with absolute uris and defs::invalid on outer field  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::relative refs with absolute uris and defs::valid on both fields  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::$id must be resolved against nearest parent, not just immediate parent::number is valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::$id must be resolved against nearest parent, not just immediate parent::non-number is invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::order of evaluation: $id and $ref::data is valid against first definition  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::order of evaluation: $id and $ref::data is invalid against first definition  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::order of evaluation: $id and $anchor and $ref::data is valid against first definition  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::order of evaluation: $id and $anchor and $ref::data is invalid against first definition  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::order of evaluation: $id and $ref on nested schema::data is valid against nested sibling  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::order of evaluation: $id and $ref on nested schema::data is invalid against nested sibling  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::simple URN base URI with $ref via the URN::valid under the URN IDed schema  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::simple URN base URI with $ref via the URN::invalid under the URN IDed schema  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::URN base URI with URN and JSON pointer ref::a string is valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::URN base URI with URN and JSON pointer ref::a non-string is invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::URN base URI with URN and anchor ref::a string is valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::URN base URI with URN and anchor ref::a non-string is invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::URN ref with nested pointer ref::a string is valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::URN ref with nested pointer ref::a non-string is invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::ref to if::a non-integer is invalid due to the $ref  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::ref to if::an integer is valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::ref to then::a non-integer is invalid due to the $ref  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::ref to then::an integer is valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::ref to else::a non-integer is invalid due to the $ref  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::ref to else::an integer is valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::ref with absolute-path-reference::a string is valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+ref.json::ref with absolute-path-reference::an integer is invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::remote ref::remote ref valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::remote ref::remote ref invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::fragment within remote ref::remote fragment valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::fragment within remote ref::remote fragment invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::anchor within remote ref::remote anchor valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::anchor within remote ref::remote anchor invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::ref within remote ref::ref within ref valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::ref within remote ref::ref within ref invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::base URI change::base URI change ref valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::base URI change::base URI change ref invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::base URI change - change folder::number is valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::base URI change - change folder::string is invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::base URI change - change folder in subschema::number is valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::base URI change - change folder in subschema::string is invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::root ref in remote ref::string is valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::root ref in remote ref::null is valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::root ref in remote ref::object is invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::remote ref with ref to defs::invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::remote ref with ref to defs::valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::Location-independent identifier in remote ref::integer is valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::Location-independent identifier in remote ref::string is invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::retrieved nested refs resolve relative to their URI not $id::number is invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::retrieved nested refs resolve relative to their URI not $id::string is valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::remote HTTP ref with different $id::number is invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::remote HTTP ref with different $id::string is valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::remote HTTP ref with different URN $id::number is invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::remote HTTP ref with different URN $id::string is valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::remote HTTP ref with nested absolute ref::number is invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::remote HTTP ref with nested absolute ref::string is valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::$ref to $ref finds detached $anchor::number is valid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+refRemote.json::$ref to $ref finds detached $anchor::non-number is invalid  # remote refs: $ref to a URI other than '#...' (other documents, $id-resolved or absolute) is not supported
+unevaluatedItems.json::unevaluatedItems with $dynamicRef::with no unevaluated items  # $dynamicRef: not implemented (rejected with SchemaError)
+unevaluatedItems.json::unevaluatedItems with $dynamicRef::with unevaluated items  # $dynamicRef: not implemented (rejected with SchemaError)
+unevaluatedProperties.json::unevaluatedProperties with $dynamicRef::with no unevaluated properties  # $dynamicRef: not implemented (rejected with SchemaError)
+unevaluatedProperties.json::unevaluatedProperties with $dynamicRef::with unevaluated properties  # $dynamicRef: not implemented (rejected with SchemaError)
+vocabulary.json::schema that uses custom metaschema with with no validation vocabulary::no validation: invalid number, but it still validates  # remote refs: needs the custom metaschema named by $schema (another document)
