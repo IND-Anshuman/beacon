@@ -1,0 +1,109 @@
+[package]
+name = "beacon-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+description = "cargo-fuzz targets for beacon-core (nightly only; not part of the workspace)."
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+beacon-core = { path = "../crates/beacon-core" }
+
+# Its own workspace: the root Cargo.toml lists `fuzz` under `exclude`.
+[workspace]
+members = ["."]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "warn"
+panic = "deny"
+
+[lib]
+name = "beacon_fuzz"
+path = "src/lib.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json"
+path = "fuzz_targets/json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "partial"
+path = "fuzz_targets/partial.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "repair"
+path = "fuzz_targets/repair.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "extract_json"
+path = "fuzz_targets/extract_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_tool_calls"
+path = "fuzz_targets/parse_tool_calls.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stream_json"
+path = "fuzz_targets/stream_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stream_tool_calls"
+path = "fuzz_targets/stream_tool_calls.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tool_stream_resumable"
+path = "fuzz_targets/tool_stream_resumable.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "validate_schema"
+path = "fuzz_targets/validate_schema.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "repair_contract"
+path = "fuzz_targets/repair_contract.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ecma_regex"
+path = "fuzz_targets/ecma_regex.rs"
+test = false
+doc = false
+bench = false
