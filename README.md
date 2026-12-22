@@ -34,6 +34,10 @@ Every block is a pure function: same input, same output, on every machine, in
 every language. The core is Rust, and the Python, JavaScript and C bindings
 produce byte-identical output, checked by a shared conformance corpus.
 
+There is no telemetry and no network access in any block, and the core logs
+nothing. The only logger in the package is the opt-in LangChain
+`BeaconCallbackHandler`.
+
 **[Documentation](https://www.anshumanbuilds.dev/beacon/)** · **[Playground](https://www.anshumanbuilds.dev/beacon/playground/)** · **[Changelog](CHANGELOG.md)**
 
 ## Install
@@ -43,10 +47,10 @@ produce byte-identical output, checked by a shared conformance corpus.
 | Python 3.10–3.14 | [`llm-beacon`](https://pypi.org/project/llm-beacon/) (import `beacon`) | `pip install llm-beacon` |
 | JavaScript / TypeScript (Node, browser) | [`llm-beacon`](https://www.npmjs.com/package/llm-beacon) (WebAssembly) | `npm install llm-beacon` |
 | Rust | [`beacon-core`](https://crates.io/crates/beacon-core) | `cargo add beacon-core` |
-| C, Go, JVM, … | [`beacon-ffi`](crates/beacon-ffi) (C ABI) | `cargo build -p beacon-ffi --release` |
+| C (or any language with a C FFI; no Go or JVM package yet) | [`beacon-ffi`](crates/beacon-ffi) (C ABI, build from source) | `cargo build -p beacon-ffi --release` |
 
 Python wheels are abi3 (one wheel per platform covers every supported Python)
-and have no runtime dependencies.
+`llm-beacon` depends only on `beacon-stream` at the same version, which pip and npm install automatically. `beacon-stream` has no runtime dependencies.
 
 ## Quickstart
 
@@ -97,7 +101,7 @@ except (MalformedOutputError, SchemaValidationError) as err:
 | `template(source, **vars)` | `{name}` substitution in one pass. Missing or unused variables raise, values are XML-escaped by default (`{name!raw}` opts out) |
 | `extract_json(text)` | Finds the JSON in fenced or prose-wrapped output; strict RFC 8259; `select=`/`kind=` when there are several values; errors carry a position |
 | `parse_partial(text)` / `stream_json(chunks)` | The value so far of truncated or still-streaming JSON, and each array item or object member as soon as it is complete |
-| `parse_tool_call(text)` / `stream_tool_calls(chunks)` | Hermes `<tool_call>`, Mistral `[TOOL_CALLS]`, Llama `<\|python_tag\|>`, `[TOOL_CALL]`, XML `<invoke>`, OpenAI/Anthropic JSON, `name(k=v)` |
+| `parse_tool_call(text)` / `stream_tool_calls(chunks)` | Hermes `<tool_call>`, Mistral `[TOOL_CALLS]`, Llama `<\|python_tag\|>`, `[TOOL_CALL]`, XML `<invoke>`, OpenAI/Anthropic JSON, `name(k=v)`, gpt-oss harmony, DeepSeek, Kimi K2, GLM |
 | `validate_schema(value, schema)` | JSON Schema (including `$ref`, `anyOf` and Pydantic output). All violations, in a fixed order, with stable messages; never coerces |
 | `redact(text)` / `stream_redact(chunks)` / `detect_pii(text)` | Emails, phones, SSNs, Luhn-checked cards, API keys, JWTs, private keys, IPs, plus your own patterns and terms ([scope](#what-redaction-does-not-cover)) |
 | `detect_injection(text)` / `scan_arguments(args)` | Flags text that looks like a prompt-injection attempt, in retrieved documents or tool arguments. A heuristic signal, not a gate |
@@ -165,6 +169,10 @@ datasets. See [docs/snapshot_testing.md](docs/snapshot_testing.md).
 
 18 optional integrations, each lazily imported (`import beacon` never imports a
 framework) and most duck-typed, so they work without the framework's extra.
+Eight are Tier 1 and CI runs them against the real framework (OpenAI,
+Anthropic, Gemini, LiteLLM, LangChain, Pydantic AI, LlamaIndex, DSPy), plus a
+weekly job against the latest releases. The other ten are tested only against
+fake objects shaped like the framework's, so treat them as experimental.
 
 | | Integrations |
 | --- | --- |
@@ -185,12 +193,19 @@ The output of every block, including error codes and messages, is part of the
 API ([the contract](docs/determinism_guarantees.md)):
 
 - **Patch releases** never change any output for any input.
-- **Minor releases** only add. A call that worked returns the same value, and
-  snapshots written under the previous minor version keep passing.
-- **Major versions** mark new surface, not breakage. No release since 0.1.0,
-  including 1.0 and 2.0, has changed the output, error code or message of an
-  existing block. Anything that ever does is listed under "Behaviour changes"
-  in the [changelog](CHANGELOG.md).
+- **Minor releases** only add, with one narrow exception: a change to the
+  output for some input is listed under "Behaviour changes" in the
+  [changelog](CHANGELOG.md), with the class of input it affects. A call that
+  worked returns the same value unless it is on that list, and snapshots
+  written under the previous minor version keep passing unless they are.
+- **Major versions** mark new surface, not breakage. No release up to and
+  including 2.0 changed the output, error code or message of an existing
+  block. 2.1.0 is the first to list behaviour changes, all for schemas with
+  `x-*` keys, OpenAPI's `nullable` or a `$ref` into an `x-*` subtree.
+  2.2.0 lists its own: new tool-call formats that now parse instead of
+  raising, `repair_json` reporting repairs it used to make silently, and a new
+  `in_progress` field on `parse_partial` results
+  (see the [changelog](CHANGELOG.md)).
 
 ## Development
 

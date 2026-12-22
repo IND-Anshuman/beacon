@@ -43,6 +43,8 @@ For the cause and fix behind any code below, call `err.explain()` on the caught 
 | `tool_call.ambiguous_arguments` | two arguments keys | `MalformedOutputError` |
 | `tool_call.positional_argument` | `f(q=1, 2)` | `MalformedOutputError` |
 | `tool_call.duplicate_argument` | `f(q=1, q=2)` | `MalformedOutputError` |
+| `tool_call.invalid_event` | `ToolCallAccumulator`: a tool-call event field has the wrong type, or refers to a call that never started | `MalformedOutputError` |
+| `tool_call.invalid_provider` | `ToolCallAccumulator`: unknown provider name | `ValueError` |
 | `tool_call.duplicate_key` · `tool_call.expected_key` · `tool_call.expected_colon` · `tool_call.expected_comma` · `tool_call.expected_value` · `tool_call.unterminated_string` · `tool_call.invalid_escape` · `tool_call.unexpected_end` · `tool_call.trailing_characters` · `tool_call.too_deep` | malformed call-syntax literals | `MalformedOutputError` |
 
 ## Templates (`template`)

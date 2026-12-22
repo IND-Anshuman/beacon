@@ -4,3 +4,6 @@ snapshots/** text eol=lf
 *.rs text eol=lf
 *.md text eol=lf
 *.yaml text eol=lf
+
+# Vendored upstream test suite: byte-exact, never rewrite line endings.
+tests/vendor/** -text
