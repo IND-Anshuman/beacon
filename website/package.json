@@ -12,11 +12,11 @@
     "astro": "astro"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.43.2",
-    "@fontsource-variable/geist": "^5.3.1",
-    "@fontsource-variable/geist-mono": "^5.3.1",
-    "@fontsource/instrument-serif": "^5.3.1",
-    "astro": "^7.4.14",
+    "@astrojs/starlight": "^0.43.4",
+    "@fontsource-variable/geist": "^6.0.1",
+    "@fontsource-variable/geist-mono": "^6.0.1",
+    "@fontsource/instrument-serif": "^6.0.0",
+    "astro": "^7.5.4",
     "sharp": "^0.35.6"
   }
 }
